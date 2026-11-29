@@ -11324,6 +11324,30 @@ void integrationTests() {
                 }
             CHECK(irises == 0 || irises == 2);
         }
+        {
+            // An authored MaterialEditor iris MainTex must be composed into the game's eye-create result, not bound
+            // directly to _MainTex with the eye controller's create-result UV transform.
+            const auto me = card::LoadMaterialEdits(c.extended, 0);
+            if (me.mainTexFor(0, card::MaterialEdits::Character, 0, "cf_m_hitomi_00") >= 0) {
+                size_t eyeMaterials = 0;
+                for (const auto& m : scene.materials) {
+                    if (m.name != "cf_m_hitomi_00") continue;
+                    ++eyeMaterials;
+                    const assemble::SceneTexBinding* mainTex = nullptr;
+                    for (const auto& b : m.texProps) if (b.name == "_MainTex") mainTex = &b;
+                    CHECK(mainTex != nullptr);
+                    if (!mainTex) continue;
+                    CHECK(mainTex->texture == m.texture);
+                    CHECK(mainTex->texture >= 0 && static_cast<size_t>(mainTex->texture) < scene.textures.size());
+                    if (mainTex->texture < 0 || static_cast<size_t>(mainTex->texture) >= scene.textures.size()) continue;
+                    const auto& tex = scene.textures[static_cast<size_t>(mainTex->texture)];
+                    CHECK(tex.name == "cf_m_eye_create_result");
+                    CHECK(tex.source == "create material cf_m_eye_create");
+                    CHECK(tex.clamp);
+                }
+                CHECK(eyeMaterials == 2);
+            }
+        }
         // weights sum to 1 on every vertex
         size_t badWeights = 0;
         for (const auto& m : scene.meshes)

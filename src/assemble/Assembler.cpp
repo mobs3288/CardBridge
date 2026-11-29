@@ -4647,6 +4647,59 @@ Scene Assemble(const card::Card& card, resolve::Resolver& resolver, const Assemb
         exporter::RunCreateJobs(scene);
     }
     log("create materials done");
+    // A MaterialEditor MainTex edit on the shared KK/KKS eye material is an authored iris image, but it is drawn
+    // with EyeLookMaterialControll's _MainTex_ST, which belongs to cf_m_eye_create_result's layout. Binding the raw
+    // edit there samples black padding into the iris instead of using the generated texture's clamped atlas.
+    // Compose the authored pixels into the generated result's alpha/layout instead: the shader keeps its expected UV
+    // transform and the card keeps its authored colours. The operation is driven entirely by texture alpha bounds.
+    if (!materialEdits.empty()) {
+        const int meIris = materialEdits.mainTexFor(outfit, card::MaterialEdits::Character, 0, "cf_m_hitomi_00");
+        card::MaterialEdits::Image authored;
+        if (meIris >= 0 && materialEdits.decode(meIris, authored) && authored.width > 0 && authored.height > 0) {
+            int ax0 = authored.width, ay0 = authored.height, ax1 = -1, ay1 = -1;
+            for (int y = 0; y < authored.height; ++y) for (int x = 0; x < authored.width; ++x) {
+                if (authored.rgba[(static_cast<size_t>(y) * authored.width + x) * 4 + 3] == 0) continue;
+                ax0 = std::min(ax0, x); ay0 = std::min(ay0, y);
+                ax1 = std::max(ax1, x); ay1 = std::max(ay1, y);
+            }
+            std::vector<int> irises;
+            if (ax1 >= ax0 && ay1 >= ay0) {
+                for (size_t ti = 0; ti < scene.textures.size(); ++ti) {
+                    auto& dst = scene.textures[ti];
+                    if (dst.source != "create material cf_m_eye_create" || dst.width <= 0 || dst.height <= 0) continue;
+                    int dx0 = dst.width, dy0 = dst.height, dx1 = -1, dy1 = -1;
+                    for (int y = 0; y < dst.height; ++y) for (int x = 0; x < dst.width; ++x) {
+                        if (dst.rgba[(static_cast<size_t>(y) * dst.width + x) * 4 + 3] == 0) continue;
+                        dx0 = std::min(dx0, x); dy0 = std::min(dy0, y);
+                        dx1 = std::max(dx1, x); dy1 = std::max(dy1, y);
+                    }
+                    if (dx1 < dx0 || dy1 < dy0) continue;
+                    for (int y = dy0; y <= dy1; ++y) for (int x = dx0; x <= dx1; ++x) {
+                        const float fx = static_cast<float>(x - dx0) / static_cast<float>(dx1 - dx0) * static_cast<float>(ax1 - ax0) + ax0;
+                        const float fy = static_cast<float>(y - dy0) / static_cast<float>(dy1 - dy0) * static_cast<float>(ay1 - ay0) + ay0;
+                        const int sx = std::max(ax0, std::min(ax1, static_cast<int>(fx + 0.5f)));
+                        const int sy = std::max(ay0, std::min(ay1, static_cast<int>(fy + 0.5f)));
+                        const size_t di = (static_cast<size_t>(y) * dst.width + x) * 4;
+                        const size_t si = (static_cast<size_t>(sy) * authored.width + sx) * 4;
+                        dst.rgba[di + 0] = authored.rgba[si + 0];
+                        dst.rgba[di + 1] = authored.rgba[si + 1];
+                        dst.rgba[di + 2] = authored.rgba[si + 2];
+                    }
+                    dst.clamp = true;
+                    irises.push_back(static_cast<int>(ti));
+                }
+            }
+            if (!irises.empty()) {
+                size_t next = 0;
+                for (auto& m : scene.materials) {
+                    if (m.name != "cf_m_hitomi_00") continue;
+                    const int tex = irises[next++ % irises.size()];
+                    m.texture = tex;
+                    for (auto& b : m.texProps) if (b.name == "_MainTex") b.texture = tex;
+                }
+            }
+        }
+    }
     // A garment whose UVs land entirely in discarded texels of its create-job atlas is invisible in the
     // game. Decide this once, from the authored texture and UVs, so the viewers and the PMX writer all
     // agree and no alpha-solidified black plate appears in the views that do not alpha-test.

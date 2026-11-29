@@ -2,6 +2,12 @@
 
 All notable changes to CardBridge are documented here, following [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). CardBridge did not keep a changelog before 0.3.0; entries for earlier releases were reconstructed from the git history and the release notes that shipped with those releases, and are not expanded beyond what those show.
 
+## [0.17.3] - 2026-11-30
+
+### Fixed
+
+- **Koikatsu/Koikatsu Sunshine eye irises with an authored MaterialEditor `MainTex` no longer show black wedges in the Lit view.** The authored iris is now resampled into the game's `cf_m_eye_create` result layout, keeping `EyeLookMaterialControll`'s `_MainTex_ST` consistent with the texture it samples while preserving the card's colours. Cards without an eye `MainTex` edit and KoiSkinOverlayX irises are unaffected.
+
 ## [0.17.0] - 2026-11-29
 
 ### Added
