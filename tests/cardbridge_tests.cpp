@@ -1526,6 +1526,25 @@ void unitTests() {
         s.materials[0].renderQueue = 3040;   // main_clothes_alpha is a transparent-queue shader in the game
         CHECK(exporter::MmdMaterialLook(s, s.materials[0]).diffuse.w < 1.0f);   // alphaCutout (texture-based) still marks it
     });
+    test("face ink: a MaterialEditor white-mask override keeps the card's _Color in the PMX look", [] {
+        using namespace assemble;
+        Scene s;
+        SceneTexture mask; mask.width = 4; mask.height = 1;
+        // An embedded MaterialEditor mask: the strokes are pure white with an alpha cutout.
+        mask.rgba = {0, 0, 0, 0, 255, 255, 255, 255, 255, 255, 255, 255, 0, 0, 0, 0};
+        s.textures.push_back(mask);
+        SceneMaterial m; m.shader = "Shader Forge/toon_eyew_lod0"; m.texture = 0; m.diffuse = {1, 1, 1, 1};
+        m.toon.push_back({1, 1, 1}); m.props.emplace_back("_Color", Vec4{0, 0, 0, 1});
+        s.materials.push_back(m);
+        auto look = exporter::MmdMaterialLook(s, s.materials[0]);
+        CHECK(look.diffuse.x < 1e-5f && look.diffuse.y < 1e-5f && look.diffuse.z < 1e-5f);
+        CHECK(look.ambient.x < 1e-5f && look.ambient.y < 1e-5f && look.ambient.z < 1e-5f);
+        // An already tinted texture (the normal face path) must not be coloured a second time.
+        for (size_t i = 0; i < s.textures[0].rgba.size(); i += 4)
+            if (s.textures[0].rgba[i + 3] >= 128) { s.textures[0].rgba[i] = 0; s.textures[0].rgba[i + 1] = 0; s.textures[0].rgba[i + 2] = 0; }
+        look = exporter::MmdMaterialLook(s, s.materials[0]);
+        CHECK(look.diffuse.x > 0.999f && look.ambient.x > 0.999f);
+    });
     test("MaterialEditor: an alpha-named shader override blends only when the shader it resolves writes no depth", [] {
         using namespace assemble;
         Scene s;

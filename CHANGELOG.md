@@ -2,6 +2,12 @@
 
 All notable changes to CardBridge are documented here, following [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). CardBridge did not keep a changelog before 0.3.0; entries for earlier releases were reconstructed from the git history and the release notes that shipped with those releases, and are not expanded beyond what those show.
 
+## [0.18.1] - 2026-11-30
+
+### Fixed
+
+- **Face ink with a MaterialEditor `MainTex` override no longer exports white.** Some cards replace the eyelash/brow material's texture with an embedded white coverage mask; the game paints that mask with the material's `_Color` at run time and our shader bake does the same, but the PMX had no run-time `_Color`, so MMD and the viewer's "as exported" view multiplied the white mask by a white diffuse and drew white lashes. The exporter now detects a white-mask override on a `toon_eye*`/`toon_nose` material and moves the card's `_Color` into the PMX diffuse, with no toon ambient, so the strokes keep their authored colour. Already-tinted textures are left alone. Regression test added.
+
 ## [0.18.0] - 2026-11-30
 
 ### Added

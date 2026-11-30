@@ -64,6 +64,21 @@ inline bool TextureIsFullyOpaque(const SceneTexture& t) {
     return true;
 }
 
+// True when the visible texels are a white coverage mask: MaterialEditor can replace a face ink
+// material's _MainTex with an embedded image of this shape. The game paints the mask with the
+// material's _Color at run time; a PMX has no run-time _Color, so the exporter must move that
+// colour into the material instead of multiplying the white mask by a white diffuse.
+inline bool TextureIsWhiteMask(const SceneTexture& t) {
+    if (t.width <= 0 || t.height <= 0 || t.rgba.size() < static_cast<size_t>(t.width) * static_cast<size_t>(t.height) * 4) return false;
+    bool visible = false;
+    for (size_t i = 0; i < t.rgba.size(); i += 4) {
+        if (t.rgba[i + 3] < 128) continue;
+        visible = true;
+        if (t.rgba[i] < 250 || t.rgba[i + 1] < 250 || t.rgba[i + 2] < 250) return false;
+    }
+    return visible;
+}
+
 // True when a shader bake came back as a solid black plate over the texels its mesh covered. `cov`
 // marks covered texels; `img` is the bake's RGBA float buffer. A handful of sparse, dark decal strokes
 // is not a lost colour, so require a solid patch of at least 16 texels before judging a bake.
