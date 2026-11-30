@@ -1,5 +1,6 @@
 #include "assemble/PhysicsSim.h"
 
+#include "assemble/HairFit.h"
 #include "assemble/Pose.h"
 
 #include <algorithm>
@@ -65,6 +66,8 @@ void PhysicsSim::Reset(const Scene& scene, const std::vector<Mat4>& poseWorld, b
     chains_.clear();
     jiggles_.clear();
     colliders_.clear();
+    hairColliders_.clear();
+    hairFitRadii_.clear();
     genericAccum_ = 0.0;
     jiggleAccum_ = 0.0;
     speed_ = 0.0f;
@@ -127,6 +130,7 @@ void PhysicsSim::Reset(const Scene& scene, const std::vector<Mat4>& poseWorld, b
         }
         Chain chain;
         chain.scene = ci;
+        chain.hair = SceneChainIsHair(scene, sc);
         chain.envelopeScale = 1.0f;
         std::map<int, int> byBone;
         for (size_t k = 0; k < sc.bones.size(); ++k) {
@@ -161,6 +165,33 @@ void PhysicsSim::Reset(const Scene& scene, const std::vector<Mat4>& poseWorld, b
     // per chain and skip them in the contact response; the response against every other object is unchanged. Rebuilt against the same
     // colliders Step uses on every reset (i.e. every pose change).
     CollectColliders(scene, poseWorld);
+    // Fit the hair-only colliders once, against the hair's rest capsules. The PMX export does the same thing from the same
+    // geometry (see AddPhysics / HairFit.h); keeping the radii fixed while the pose changes avoids a per-frame fit that would
+    // let the collider chase the strand it is supposed to hold.
+    {
+        std::vector<FitSegment> hair;
+        for (const Chain& ch : chains_) {
+            if (!ch.hair) continue;
+            const float r = std::max(0.004f, scene.chains[ch.scene].radius);
+            // The exporter has no body on the chain's root particle; start at its first child for the same fit.
+            for (size_t k = 2; k < ch.particles.size(); ++k) {
+                const Particle& p = particles_[static_cast<size_t>(ch.particles[k])];
+                if (p.parent < 0 || static_cast<size_t>(p.parent) >= particles_.size()) continue;
+                const Particle& par = particles_[static_cast<size_t>(p.parent)];
+                // Match the exporter's body core: the capsule's segment excludes its hemispherical ends.
+                const Vec3 mid = (par.pos + p.pos) * 0.5f;
+                const float len = length(sub(p.pos, par.pos));
+                const float half = std::max(0.0f, 0.5f * len - r);
+                const Vec3 unit = len > 1e-9f ? sub(p.pos, par.pos) * (1.0f / len) : Vec3{0, -1, 0};
+                hair.push_back({sub(mid, unit * half), mid + unit * half, r});
+            }
+        }
+        hairFitRadii_.clear();
+        hairFitRadii_.reserve(colliders_.size());
+        for (const WorldCollider& c : colliders_)
+            hairFitRadii_.push_back(HairFittedRadius(c.a, c.b, c.radius, hair, 1.0f));
+        RebuildHairColliders();
+    }
     // Pair the left and right chains of each class (bust with bust, hip with hip) for the coordination spring in StepJiggle — the same
     // mechanism as the PMX export's coordination joints, so the viewer shows the same coherence MikuMikuDance plays. A chain with no
     // counterpart on the other side keeps no pair.
@@ -222,8 +253,20 @@ void PhysicsSim::Nudge(Vec3 impulse) {
     speed_ = 1.0f;
 }
 
+void PhysicsSim::RebuildHairColliders() {
+    hairColliders_.clear();
+    if (hairFitRadii_.size() != colliders_.size()) return;   // Reset computes the radii just after its first collider pass
+    for (size_t i = 0; i < colliders_.size(); ++i) {
+        if (!(hairFitRadii_[i] > 0.0f)) continue;
+        WorldCollider c = colliders_[i];
+        c.radius = hairFitRadii_[i];
+        hairColliders_.push_back(c);
+    }
+}
+
 void PhysicsSim::CollectColliders(const Scene& scene, const std::vector<Mat4>& poseWorld) {
     colliders_.clear();
+    hairColliders_.clear();
     // The colliders as the pose carries them: each rides its bone. The body's own hit spheres (breast / butt / hip hits) are tagged:
     // the character's own jiggle chains start inside them, so the jiggle must ignore them (it collides with the arms, hands and
     // shins instead, and with every other hit sphere).
@@ -258,6 +301,7 @@ void PhysicsSim::CollectColliders(const Scene& scene, const std::vector<Mat4>& p
         addArmSeg(forearm, hand, 0.030f);
         addArmSeg(knee, leg03, 0.038f);
     }
+    RebuildHairColliders();
 }
 
 bool PhysicsSim::StepGeneric(const Scene& scene, const std::vector<Mat4>& poseWorld, float& moved) {
@@ -301,7 +345,9 @@ bool PhysicsSim::StepGeneric(const Scene& scene, const std::vector<Mat4>& poseWo
                 const float maxLen = p.restLen * (1.0f - sc.stiffness) * 2.0f * chain.envelopeScale;
                 if (len > maxLen && len > 1e-9f) p.pos = p.pos + d * ((len - maxLen) / len);
             }
-            for (const auto& c : colliders_) collide(p.pos, sc.radius, c.a, c.b, c.radius);
+            // Hair meets only its fitted channel; garments and every other generic chain keep meeting the scene's own colliders.
+            const auto& hit = chain.hair ? hairColliders_ : colliders_;
+            for (const auto& c : hit) collide(p.pos, sc.radius, c.a, c.b, c.radius);
             const Vec3 dd = sub(par.pos, p.pos);
             const float dl = length(dd);
             if (dl > 1e-9f) p.pos = p.pos + dd * ((dl - p.restLen) / dl);

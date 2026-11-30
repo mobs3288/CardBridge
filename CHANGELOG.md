@@ -2,6 +2,12 @@
 
 All notable changes to CardBridge are documented here, following [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). CardBridge did not keep a changelog before 0.3.0; entries for earlier releases were reconstructed from the git history and the release notes that shipped with those releases, and are not expanded beyond what those show.
 
+## [0.18.0] - 2026-11-30
+
+### Added
+
+- **Hair-fitted collision channel stops long hair passing through the body.** The PMX export no longer gives every hair body an empty collision mask (which prevented MMD from generating any hair contacts at all). It now generates fitted twins of the game's and limb colliders, sized from the card's own hair rest geometry and placed in reserved group 14; hair meets only those, never the oversized cloth colliders it starts inside. Garments and the body's own jiggle keep their existing collision behaviour. The internal viewer builds the same fitted capsules, so preview and export filter identically. No bone names, per-card offsets or positional corrections. Mode-2 (bone-pinned) chains are deliberately unchanged; see `docs/HAIR_PMX_PHYSICS.md` and `out/hair_fix_validation.md` for measurements and the remaining MMD-verification caveat.
+
 ## [0.17.3] - 2026-11-30
 
 ### Fixed

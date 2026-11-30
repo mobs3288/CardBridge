@@ -35,8 +35,10 @@ ordered the garment physics removed outright:
   nothing simulates on it; the skirt is the card's own drape at every frame, exactly like the viewer (the `(63)` behaviour), while hair,
   accessories and the bust/butt jiggle keep their physics unchanged.
 - Removed with it: `kGarmentMassScale/-Cap/-MinDamping/-MaxDamping/-Twist/-Swing`, the garment branches of the envelope/spring/joint builders,
-  the garment group/mask machinery in the collider pass (per-chain collision groups and overflow group 14) and the `AddLegFollow` append-bone
-  pass. Colliders meet group 1, limbs meet group 1 + the jiggle, hair meets nothing, general (non-outfit, non-hair) chains are unchanged.
+  the garment group/mask machinery in the collider pass (per-chain collision groups) and the `AddLegFollow` append-bone pass.
+  Colliders meet group 1, limbs meet group 1 + the jiggle, general (non-outfit, non-hair) chains are unchanged. Group 14 is no longer
+  an unused overflow slot: it is the reserved channel of the hair-fitted collider twins. Hair meets only group 14 (see
+  `docs/HAIR_PMX_PHYSICS.md`); it no longer meets nothing, nor the cloth-sized colliders it starts inside of.
 - The exported PMX matches the viewer 1:1 at every frame now, with zero physics invention; any "alive" motion has to come from a new
   mechanism, not from the deleted code.
 
@@ -151,7 +153,7 @@ After the skirt fix, severe jitter remained in *accessories* as well. Root-cause
   collision with each other). **Fix:** identical bone-index sequences are exported once.
 - **4-bit collision group overflow shared a group between chains — and every chain set its bit in every other overflow
   chain's mask**, including its own. Same-chain bodies then collided with themselves (their own links, depth 0 up to
-  0.59 on layered panels). **Fix:** colliders are capped at group 13 (14 reserved for the garment overflow, 15 limbs), and
+  0.59 on layered panels). **Fix:** colliders are capped at group 13 (14 reserved for hair-fitted twins, 15 limbs), and
   *same group* everywhere is an exclusion (bodies vs bodies, colliders vs bodies, limb colliders vs bodies).
 - **Long hair/ornament strands cannot be held by any spring the 120 Hz solver can integrate.** Horn/mane/long-tail
   chains demand 1e3..5e4 vs the bangs ~9e2; the export capped hair springs at 280, so those strands fell to their stops and

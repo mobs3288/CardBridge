@@ -26,6 +26,7 @@
 #include "assemble/ProportionTransfer.h"
 #include "measure/BodyMeasure.h"
 #include "measure/TransferMeasure.h"
+#include "assemble/HairFit.h"
 #include "assemble/PhysicsSim.h"
 #include "card/Abmx.h"
 #include "card/CardFile.h"
@@ -3740,7 +3741,7 @@ void unitTests() {
             pmx::Model big = count(make(true), true, false, loud);
             CHECK(big.joints[1].rotUpper.x > jig.joints[1].rotUpper.x);   // the strength opens the envelope
             CHECK(plain.rigidBodies[1].mode == 1 && plain.rigidBodies[1].friction == 0.5f);   // hair keeps the strand conversion
-            CHECK((plain.rigidBodies[1].mask & 0x0001) != 0);   // a hair strand still meets the colliders (group 0 here: this scene has none)
+            CHECK((plain.rigidBodies[1].mask & 0x0001) != 0);   // this synthetic chain is not part-table hair; garments/strands keep the ordinary collider mask
         }
         {   // the butt chain rides the butt switch
             assemble::Scene s;
@@ -4130,6 +4131,157 @@ void unitTests() {
         ch.part = part("rig", "Body", "");
         ch.characterOwn = true;   // the body's own jiggle is never hair, whatever the part says
         CHECK(!assemble::SceneChainIsHair(s, ch));
+    });
+
+    // --- Hair-fitted collision channel -----------------------------------------------------------------------------------
+    test("hair collision: a fitted twin in group 14 keeps hair off the cloth colliders and leaves garments untouched", [] {
+        auto makeScene = [] {
+            assemble::Scene s;
+            assemble::ScenePart hp; hp.id = "hair.back"; hp.group = "Hair"; s.parts.push_back(hp);
+            assemble::ScenePart gp; gp.id = "outfit0.top"; gp.group = "Outfit"; s.parts.push_back(gp);
+            s.bones.push_back({"head", -1, {0, 1.0f, 0}, "rig"});
+            for (int i = 0; i < 4; ++i) s.bones.push_back({"h" + std::to_string(i), i == 0 ? 0 : i,
+                                                          {0, 0.9f - 0.1f * i, 0.02f * i}, "hair.back"});
+            s.bones.push_back({"g0", -1, {1.0f, 0.8f, 0}, "rig"});
+            s.bones.push_back({"g1", 5, {1.0f, 0.7f, 0}, "rig"});
+            assemble::SceneChain hair;
+            hair.name = "hair"; hair.part = "hair.back"; hair.bones = {1, 2, 3, 4}; hair.radius = 0.16f;
+            s.chains.push_back(hair);
+            assemble::SceneChain garment;
+            garment.name = "skirt"; garment.part = "outfit0.top"; garment.bones = {5, 6};
+            s.chains.push_back(garment);
+            assemble::SceneCollider col;
+            col.name = "head"; col.bone = 0; col.center = {0, 1.0f, 0}; col.radius = 0.1f;
+            col.height = 0.0f; col.axis = {0, 1, 0};
+            s.colliders.push_back(col);
+            return s;
+        };
+        const assemble::Scene s = makeScene();
+        const float scale = 10.0f;
+        pmx::Model m;
+        for (const auto& b : s.bones) { pmx::Bone pb; pb.name = b.name; pb.parent = b.parent; pb.position = b.pos * scale; m.bones.push_back(pb); }
+        exporter::AddPhysics(s, m, scale);
+        if (g_verbose) {
+            std::printf("hair fit bodies=%zu\n", m.rigidBodies.size());
+            for (size_t bi = 0; bi < m.rigidBodies.size(); ++bi) {
+                const auto& rb = m.rigidBodies[bi];
+                std::printf("  %zu %s g=%d mask=%x mode=%d r=%.3f pos=(%.2f %.2f %.2f)\n", bi, rb.name.c_str(),
+                            int(rb.group), unsigned(rb.mask), rb.mode, rb.size.x, rb.position.x, rb.position.y, rb.position.z);
+            }
+        }
+        CHECK(m.rigidBodies.size() == 8);   // original collider, 1 root + 3 hair links, 1 root + 1 garment link, 1 fitted twin
+
+        size_t twins = 0, hairBodies = 0, garmentBodies = 0;
+        const pmx::RigidBody* twin = nullptr;
+        for (const auto& rb : m.rigidBodies) {
+            if (rb.group == exporter::kPmxGroupHairCollider) {
+                ++twins; twin = &rb;
+                CHECK(rb.mode == 0 && rb.mask == (1u << exporter::kPmxGroupChain));
+                CHECK(rb.name.rfind("hair-fitted ", 0) == 0);
+            } else if (rb.mode != 0 && rb.group == exporter::kPmxGroupChain) {
+                if (rb.mask == (1u << exporter::kPmxGroupHairCollider)) { ++hairBodies; CHECK((rb.mask & 0x0001) == 0); }
+                else if (rb.mask == 0x0001) ++garmentBodies;   // the garment still meets the original collider
+            }
+        }
+        CHECK(twins == 1 && hairBodies == 3 && garmentBodies == 1);
+        CHECK(twin && twin->size.x < m.rigidBodies.front().size.x);   // fitted to the hair, not the cloth-sized original
+        CHECK(twin && twin->size.x > assemble::kHairFitMinRadius * scale);
+
+        // No hair body may start inside a collider it meets: the fit leaves the authored clearance at rest.
+        auto core = [](const pmx::RigidBody& x) {
+            const Vec3 e{x.rotation.x, x.rotation.y, x.rotation.z};
+            Vec3 v{0, 1, 0};
+            v = {v.x * std::cos(e.z) - v.y * std::sin(e.z), v.x * std::sin(e.z) + v.y * std::cos(e.z), v.z};
+            v = {v.x, v.y * std::cos(e.x) - v.z * std::sin(e.x), v.y * std::sin(e.x) + v.z * std::cos(e.x)};
+            v = {v.x * std::cos(e.y) + v.z * std::sin(e.y), v.y, -v.x * std::sin(e.y) + v.z * std::cos(e.y)};
+            const float h = x.shape == 2 ? 0.5f * x.size.y : 0.0f;
+            return std::pair<Vec3, Vec3>{Vec3{x.position.x - v.x * h, x.position.y - v.y * h, x.position.z - v.z * h},
+                                         Vec3{x.position.x + v.x * h, x.position.y + v.y * h, x.position.z + v.z * h}};
+        };
+        const auto tc = core(*twin);
+        for (const auto& rb : m.rigidBodies)
+            if (rb.mode != 0 && rb.group == exporter::kPmxGroupChain && rb.mask == (1u << exporter::kPmxGroupHairCollider)) {
+                const auto hc = core(rb);
+                const float gap = exporter::SegmentDistance(hc.first, hc.second, tc.first, tc.second) - rb.size.x - twin->size.x;
+                CHECK(gap >= assemble::kHairFitClearance * scale - 1e-3f);
+            }
+        m.vertices.resize(1);
+        const pmxread::Model back = readPmx(pmx::WritePmx(m));
+        CHECK(pmxPhysicsFindings(back).empty());
+    });
+
+    test("hair collision: degenerate axes, coincident hair and buried strands never produce a bad fitted collider", [] {
+        auto make = [](bool coincident, float radius) {
+            assemble::Scene s;
+            assemble::ScenePart hp; hp.id = "hair.back"; hp.group = "Hair"; s.parts.push_back(hp);
+            s.bones.push_back({"head", -1, {0, 1.0f, 0}, "rig"});
+            for (int i = 0; i < 3; ++i) s.bones.push_back({"h" + std::to_string(i), i == 0 ? 0 : i,
+                                                          coincident ? Vec3{0, 1.0f, 0} : Vec3{0, 0.9f - 0.1f * i, 0}, "hair.back"});
+            assemble::SceneChain ch; ch.name = "hair"; ch.part = "hair.back"; ch.bones = {1, 2, 3}; ch.radius = 0.01f;
+            s.chains.push_back(ch);
+            assemble::SceneCollider col;
+            col.name = "head"; col.bone = 0; col.center = {0, 1.0f, 0}; col.radius = radius;
+            col.height = 0.0f; col.axis = {0, 1, 0};
+            s.colliders.push_back(col);
+            return s;
+        };
+        for (bool coincident : {false, true}) {
+            for (float radius : {0.0f, 0.1f}) {
+                const auto s = make(coincident, radius);
+                pmx::Model m;
+                for (const auto& b : s.bones) { pmx::Bone pb; pb.name = b.name; pb.parent = b.parent; pb.position = b.pos * 10.0f; m.bones.push_back(pb); }
+                exporter::AddPhysics(s, m, 10.0f);
+                for (const auto& rb : m.rigidBodies) {
+                    CHECK(std::isfinite(rb.size.x) && rb.size.x > 0.0f);
+                    CHECK(std::isfinite(rb.position.x) && std::isfinite(rb.rotation.y));
+                    if (rb.group == exporter::kPmxGroupHairCollider)
+                        CHECK(rb.size.x >= assemble::kHairFitMinRadius * 10.0f);
+                }
+                if (radius <= 0.0f) {   // a zero-radius collider is not exported, so there is nothing to fit
+                    bool anyTwin = false;
+                    for (const auto& rb : m.rigidBodies) anyTwin = anyTwin || rb.group == exporter::kPmxGroupHairCollider;
+                    CHECK(!anyTwin);
+                }
+            }
+        }
+        // A strand buried deep inside a tiny collider has no room for a useful twin, and that is safe: no pinprick collider is written.
+        const auto s = make(false, 0.001f);
+        pmx::Model m;
+        for (const auto& b : s.bones) { pmx::Bone pb; pb.name = b.name; pb.parent = b.parent; pb.position = b.pos * 10.0f; m.bones.push_back(pb); }
+        exporter::AddPhysics(s, m, 10.0f);
+        bool anyTwin = false;
+        for (const auto& rb : m.rigidBodies)
+            if (rb.group == exporter::kPmxGroupHairCollider) { anyTwin = true; CHECK(rb.size.x >= assemble::kHairFitMinRadius * 10.0f); }
+        CHECK(!anyTwin);
+    });
+
+    test("hair viewer: the fitted channel matches the PMX radius and settles without jitter", [] {
+        assemble::Scene s;
+        assemble::ScenePart hp; hp.id = "outfit0.acc00"; hp.group = "Accessories"; hp.attachNode = "a_n_headside"; s.parts.push_back(hp);
+        s.bones.push_back({"cf_J_FaceUp_ty", -1, {0, 1.0f, 0}, "rig"});
+        for (int i = 0; i < 4; ++i) s.bones.push_back({"h" + std::to_string(i), i == 0 ? 0 : i,
+                                                      {0, 0.9f - 0.1f * i, 0.02f * i}, "outfit0.acc00"});
+        assemble::SceneChain ch; ch.name = "strand"; ch.part = "outfit0.acc00"; ch.bones = {1, 2, 3, 4}; ch.radius = 0.16f;
+        s.chains.push_back(ch);
+        assemble::SceneCollider col;
+        col.name = "head"; col.bone = 0; col.center = {0, 1.0f, 0}; col.radius = 0.1f; col.height = 0.0f; col.axis = {0, 1, 0};
+        s.colliders.push_back(col);
+        const float scale = 10.0f;
+        pmx::Model m;
+        for (const auto& b : s.bones) { pmx::Bone pb; pb.name = b.name; pb.parent = b.parent; pb.position = b.pos * scale; m.bones.push_back(pb); }
+        exporter::AddPhysics(s, m, scale);
+        float expected = -1.0f;
+        for (const auto& rb : m.rigidBodies) if (rb.group == exporter::kPmxGroupHairCollider) expected = rb.size.x / scale;
+        CHECK(expected > 0.0f);
+
+        assemble::PhysicsSim sim;
+        const auto pw = BoneWorlds(s, assemble::Pose{});
+        sim.Reset(s, pw, true, false, assemble::JiggleSettings{});
+        CHECK(sim.hairColliderCount() == 1);
+        CHECK(std::fabs(sim.hairColliderRadius(0) - expected) < 1e-4f);   // one fit, shared by the preview and the export
+        std::vector<Mat4> skin(s.bones.size());
+        for (int f = 0; f < 600; ++f) sim.Step(s, pw, 1, skin);
+        for (const auto& x : skin) for (int i = 0; i < 16; ++i) CHECK(std::isfinite(x.m[i]));
     });
 
     test("physics: a hair strand chain keeps a small envelope with a strong centering spring and heavy damping", [] {
@@ -11858,7 +12010,15 @@ void integrationTests() {
             }
             for (const auto& col : scene.colliders)
                 if (col.bone >= 0 && col.bone < static_cast<int>(scene.bones.size()) && !col.inside && col.radius > 0.0f) ++colBodies;
-            const size_t expectBodies = colBodies + chainBodies + anchorBodies + limbBodies;
+            // Hair-fitted twins are one per exported collider whose rest clearance to the card's hair allows a wall.
+            // The exact fit is covered by the unit tests above; here only count them and check their filter on the round trip.
+            size_t fittedTwins = 0;
+            for (const auto& b : back.bodies)
+                if (b.group == exporter::kPmxGroupHairCollider) {
+                    ++fittedTwins;
+                    CHECK(b.mode == 0 && b.mask == (1u << exporter::kPmxGroupChain));
+                }
+            const size_t expectBodies = colBodies + chainBodies + anchorBodies + limbBodies + fittedTwins;
             CHECK(back.bodies.size() == expectBodies && back.joints.size() == expectJoints);
             size_t accBodies = 0;
             for (const auto& b : back.bodies)

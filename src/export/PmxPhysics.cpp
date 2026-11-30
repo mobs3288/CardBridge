@@ -1,4 +1,5 @@
 #include "export/PmxPhysics.h"
+#include "assemble/HairFit.h"
 
 #include <algorithm>
 #include <cmath>
@@ -165,6 +166,8 @@ void AddPhysics(const assemble::Scene& scene, pmx::Model& model, float scale, bo
     const float gravity = 9.8f * scale;   // model units a second squared
     std::vector<Core> colliderCore;       // per collider body, in the order they were added
     std::vector<int> colliderBody;        // its rigid body index
+    std::vector<Core> limbCore;           // the generated limb colliders, fitted for hair below
+    std::vector<int> limbBody;
     std::vector<CoordChain> coordChains;  // the exported jiggle chains' links, for the coordination pass after the chain loop
     for (const auto& c : scene.colliders) {
         if (c.bone < 0 || c.bone >= boneCount || c.inside || c.radius <= 0.0f) continue;
@@ -578,20 +581,21 @@ void AddPhysics(const assemble::Scene& scene, pmx::Model& model, float scale, bo
     for (const auto& [sig, group] : groupOf) usedGroups.insert(group);
     for (size_t ci = 0; ci < colliderCore.size(); ++ci)
         model.rigidBodies[static_cast<size_t>(colliderBody[ci])].mask = static_cast<uint16_t>(1u << kPmxGroupChain);
-    // The chain bodies' own masks: the collider groups they do not overlap, plus the limbs (below). Hair meets nothing; jiggle meets the limbs only.
+    // The chain bodies' own masks: the collider groups they do not overlap, plus the limbs (below). Jiggle meets the limbs only.
     for (size_t bi = 0; bi < chainBody.size(); ++bi) {
-        if (chainJiggle[bi] || chainHair[bi]) continue;   // jiggle masks are set with the arm colliders below; hair meets nothing at all
+        if (chainJiggle[bi] || chainHair[bi]) continue;   // jiggle masks are set with the arm colliders below; hair has its own channel
         uint16_t mask = 0;
         for (int g : usedGroups)
             if (!overlapped[static_cast<size_t>(g)].count(static_cast<int>(bi))) mask |= static_cast<uint16_t>(1u << g);
         model.rigidBodies[static_cast<size_t>(chainBody[bi])].mask = mask;
     }
-    // Hair bodies meet nothing: the game's colliders are sized for flappy cloth and sit inside the strands' drag at rest -
-    // the face-framing locks of an authored shoulder-length style spawn touching or inside the neck / shoulder / chest spheres.
-    // In MikuMikuDance a dynamic body resting against a kinematic one, held off it by a centring spring, gets a corrective impulse
-    // every substep forevs; the strand sits still on its own instead. The authored drape already rests on the shoulders.
+    // Hair meets only its fitted collider channel (group 14, added after the limb colliders). The game's own hit spheres are
+    // sized for flappy cloth and reach past the body surface: a strand resting inside one gets a corrective impulse every
+    // substep in MikuMikuDance and shivers. Excluding them entirely used to mean hair met *nothing*, so a head turn swept it
+    // through the torso. The twins are shrunk to this card's rest clearance: no resting contact, but the authored drape is
+    // held when the head moves. No original collider group is in a hair mask.
     for (size_t bi = 0; bi < chainBody.size(); ++bi)
-        if (chainHair[bi]) model.rigidBodies[static_cast<size_t>(chainBody[bi])].mask = 0;
+        if (chainHair[bi]) model.rigidBodies[static_cast<size_t>(chainBody[bi])].mask = static_cast<uint16_t>(1u << kPmxGroupHairCollider);
     // Generated limb colliders, so chains slide off arms/hands/shins instead of clipping through them. The strand bodies that
     // start buried inside an arm carry the group unconditionally: with hair held to a few degrees of swing about the authored pose by
     // its joint limits, the arm capsule does useful work as a rest stop under the strands instead of ejecting them (measured better
@@ -627,7 +631,12 @@ void AddPhysics(const assemble::Scene& scene, pmx::Model& model, float scale, bo
                 if (rb.shape == 2) rb.rotation = PmxRotationFromYAxis(axis);
                 rb.mass = 1.0f;
                 rb.mask = static_cast<uint16_t>(1u << kPmxGroupChain);   // the chains live in group 1
+                limbBody.push_back(static_cast<int>(model.rigidBodies.size()));
                 model.rigidBodies.push_back(std::move(rb));
+                // The capsule's core excludes its hemispherical ends, as for the game's colliders.
+                const float cap = radius * scale;
+                const float half = std::max(0.0f, 0.5f * len3d - cap);
+                limbCore.push_back({sub((pa + pb) * 0.5f, axis * half), (pa + pb) * 0.5f + axis * half, cap});
                 limbCreated = true;
             };
             addSeg(shoulder, arm, 0.040f, "upper");
@@ -635,17 +644,46 @@ void AddPhysics(const assemble::Scene& scene, pmx::Model& model, float scale, bo
             addSeg(forearm, hand, 0.030f, "hand");
             addSeg(knee, leg03, 0.038f, "shin");
         }
-        // Every remaining chain is in group 1, so the limbs meet them directly; the hair meets nothing; the jiggle meets the limbs only.
-        // Nothing to meet when the limb bodies could not be created (a scene without leg bones): the masks stay as they were.
+        // Every remaining chain is in group 1, so the limbs meet them directly; hair meets only its fitted twins; the jiggle meets
+        // the limbs only. Nothing to meet when the limb bodies could not be created (a scene without leg bones): masks stay as they were.
         if (!limbCreated) {
             // skip: no limb bodies were exported
         } else {
             for (size_t bi = 0; bi < chainBody.size(); ++bi) {
                 if (chainJiggle[bi]) model.rigidBodies[static_cast<size_t>(chainBody[bi])].mask = static_cast<uint16_t>(1u << kLimbGroup);
-                else if (chainHair[bi]) continue;   // hair met nothing before this line and meets nothing after it
+                else if (chainHair[bi]) continue;   // hair's group-14 mask is already set above
                 else model.rigidBodies[static_cast<size_t>(chainBody[bi])].mask |= static_cast<uint16_t>(1u << kLimbGroup);
             }
         }
+    }
+
+    // Hair-fitted twins of every body collider (the game's and the generated limbs). They are the only bodies hair meets.
+    // The fit uses this card's own hair capsules, so no hair body begins in contact with one - and the contact that happens
+    // during motion holds the strand at nearly its authored distance from the original collider's axis.
+    {
+        std::vector<assemble::FitSegment> hair;
+        hair.reserve(chainHair.size());
+        for (size_t bi = 0; bi < chainCore.size() && bi < chainHair.size(); ++bi)
+            if (chainHair[bi]) hair.push_back({chainCore[bi].a, chainCore[bi].b, chainCore[bi].r});
+
+        auto addTwins = [&](const std::vector<Core>& cores, const std::vector<int>& bodies) {
+            if (hair.empty()) return;   // no hair in this scene: no hair channel to add
+            for (size_t ci = 0; ci < cores.size() && ci < bodies.size(); ++ci) {
+                const pmx::RigidBody& src = model.rigidBodies[static_cast<size_t>(bodies[ci])];
+                const float fitted = assemble::HairFittedRadius(cores[ci].a, cores[ci].b, cores[ci].r, hair, scale);
+                if (fitted < 0.0f) continue;   // degenerate axis, no clearance, or a collider too small to be a useful wall
+                pmx::RigidBody rb = src;
+                rb.name = "hair-fitted " + src.name;
+                rb.group = kPmxGroupHairCollider;
+                rb.mask = static_cast<uint16_t>(1u << kPmxGroupChain);   // the chains live in group 1
+                const float oldLength = src.shape == 2 ? src.size.y + 2.0f * src.size.x : 0.0f;
+                rb.size.x = fitted;
+                if (src.shape == 2) rb.size.y = std::max(0.0f, oldLength - 2.0f * fitted);
+                model.rigidBodies.push_back(std::move(rb));
+            }
+        };
+        addTwins(colliderCore, colliderBody);
+        addTwins(limbCore, limbBody);
     }
     AddLegFollow(scene, model);
 }

@@ -47,6 +47,8 @@ strands start *inside* them at rest. They shove the strands at load. They were l
 testing: excluding them (as the rest-overlap groups do for the game's own colliders) let the strands sink ~5 cm
 *through* the shoulder line (worse). With the hair held to its few degrees of swing by the joint limits, the arm
 capsule acts as a rest stop under the strand instead of an ejection. Treated as accepted, pre-existing behaviour.
+The hair-fitted channel later replaced this for hair: garments still meet the limb capsules directly, while hair
+meets their fitted twins (which start clear of the strands).
 
 ## What was changed
 
@@ -73,9 +75,34 @@ The spring is sized from **gravity torque**, not the 15 rad/s inertia cap: the t
 the joint held within 6 % of sag, bounded above by what the 120 Hz solver integrates cleanly. `kMmdWorldGravity = 98`
 (saba's value) is used for this sizing; the rest of the export keeps its scale-derived `9.8·scale`.
 
-The root body is still kinematic (mode 0, follows the bone), the rest are **mode 1** as before, the capsule shapes,
-mass taper, collision masks and collider rest-overlap exclusions are unchanged, and hair bodies still meet every
-collider (load-time strands keep their support; collisions are **not** disabled).
+The root body is still kinematic (mode 0, follows the bone); the capsule shapes, mass taper and joint springs are
+unchanged. The **collision masks are not**: hair no longer meets the game's cloth-sized colliders at all. It meets
+only a generated hair-fitted channel (below). Long, unholdable chains are still exported bone-aligned (mode 2).
+
+### Hair-fitted collision channel (`src/assemble/HairFit.h`, `src/export/PmxPhysics.cpp`, `src/assemble/PhysicsSim.cpp`)
+
+A later investigation found the remaining clipping: with every hair body's mask set to `0` (commit `9db8c45`, the
+fix for the born-on-contact shiver) MikuMikuDance generated **no contacts for hair whatsoever**. The rest pose was
+correct, but a head turn swept the long back hair straight through the torso; see `out/hair_clipping_diagnosis.md`.
+Simply restoring the old masks cannot work: the game's `cf_hit_*` colliders are sized for flappy cloth, so authored
+strands start up to ~0.4 model units *inside* the shoulder / spine spheres and get pushed every substep.
+
+The fix is a hair-only twin of every body collider (the game's and the generated limbs):
+
+- radius = `min(originalRadius, min over this card's hair capsules[segmentDistance − hairRadius] − 5 mm)`;
+  a twin too small to be a useful wall (or with degenerate geometry) is skipped;
+- the twins live in reserved **collision group 14**, meet group 1 (the chains) and nothing else;
+- every hair body's mask is exactly bit 14 — it never meets the oversized originals, group 15 or any garment group;
+- garments and the body's own jiggle keep their original masks and never meet group 14, so their behaviour is unchanged;
+- `PhysicsSim::CollectColliders` builds the same fitted capsules from the same rule, and generic hair chains in the
+  viewer meet only those, so the preview and the exported PMX filter identically.
+
+Because the fit uses the card's own hair rest geometry, no hair body starts in contact with a collider it meets, so
+there is no resting corrective impulse. During motion the contact stops the hair body near its authored distance
+from the collider axis — the drape is preserved rather than pushed outward. No bone names, card-specific offsets
+or positional corrections are involved. Mode-2 hair bodies are pinned to their bones by MMD, so collision can
+rotate them but not translate them; the fitted channel preserves their authored pose, and a real MMD motion test is
+still needed to judge how much residual penetration their pinning allows.
 
 ### `src/assemble/Scene.h`
 

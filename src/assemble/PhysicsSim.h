@@ -38,6 +38,9 @@ public:
     bool empty() const { return chains_.empty() && jiggles_.empty(); }
     size_t particleCount() const;
     size_t jiggleParticleCount() const;
+    // The hair-only collision channel (see HairFit.h), for diagnostics and parity tests.
+    size_t hairColliderCount() const { return hairColliders_.size(); }
+    float hairColliderRadius(size_t i) const { return i < hairColliders_.size() ? hairColliders_[i].radius : -1.0f; }
 
 private:
     struct WorldCollider {
@@ -61,6 +64,7 @@ private:
         Vec3 anchorPrev;
         bool primed = false;
         bool jiggle = false;       // the body's own bust / butt chain: a shake hits it harder than hair
+        bool hair = false;         // a hair chain: meets only the fitted collider channel, never the cloth-sized game colliders
         float envelopeScale = 1.0f;   // a jiggle chain: how wide its swing is, the intensity (see Reset)
     };
     struct JiggleLink {
@@ -88,6 +92,7 @@ private:
     };
 
     void CollectColliders(const Scene& scene, const std::vector<Mat4>& poseWorld);
+    void RebuildHairColliders();
     bool StepGeneric(const Scene& scene, const std::vector<Mat4>& poseWorld, float& moved);
     void StepJiggle(const Scene& scene, const std::vector<Mat4>& poseWorld, float dt, float& moved);
     void UpdateJiggleTargets(const Scene& scene, const std::vector<Mat4>& poseWorld, bool& woke);
@@ -100,6 +105,8 @@ private:
     std::vector<JiggleChain> jiggles_;
     std::vector<std::pair<int, int>> jigglePairs_;   // (left, right) jiggle chain indices of the same class, for the coordination spring; built in Reset
     std::vector<WorldCollider> colliders_;
+    std::vector<WorldCollider> hairColliders_;   // fitted twins of colliders_, parallel to it; only hair chains meet these
+    std::vector<float> hairFitRadii_;            // computed once at Reset from the hair's rest capsules, reused as the pose changes
     JiggleSettings jiggle_;
     bool fallFully_ = false;   // the garment hang bake wants the full world gravity, not the rest-pose residual (see Reset)
     double genericAccum_ = 0.0;   // seconds not yet simulated at 60 Hz
