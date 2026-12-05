@@ -332,6 +332,11 @@ Overrides bodyShapeOverrides(const card::Card& card, resolve::Resolver& resolver
                 auto it = bones.find(nm);
                 if (it != bones.end()) it->second.pos.z += off;
             }
+        if (std::getenv("CARDBRIDGE_DEBUG_SHAPE"))
+            std::fprintf(stderr, "nipInside=%d outfit=%d wearsTop=%d v11=%.3f v12=%.3f v13=%.3f off=%.3f bnips=%zu\n",
+                         nipInside ? 1 : 0, opt.outfit, card::OutfitWearsTop(card, opt.outfit) ? 1 : 0,
+                         v.size() > 11 ? v[11] : -9.0f, v.size() > 12 ? v[12] : -9.0f, v.size() > 13 ? v[13] : -9.0f, off,
+                         static_cast<size_t>(std::count_if(bones.begin(), bones.end(), [](const auto& kv) { return kv.first.rfind("cf_s_bnip", 0) == 0; })));
     }
 
     for (const auto& [name, sb] : bones) {

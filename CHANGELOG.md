@@ -2,6 +2,12 @@
 
 All notable changes to CardBridge are documented here, following [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). CardBridge did not keep a changelog before 0.3.0; entries for earlier releases were reconstructed from the git history and the release notes that shipped with those releases, and are not expanded beyond what those show.
 
+## [0.18.4] - 2026-12-05
+
+### Fixed
+
+- **The automatic "nipples inside" shift was pushing the nipples OUT through the clothes.** The 0.18.3 build moved the nipple bones 3 cm along their local z, but on this rig that direction is outward: the clothed chest showed two large protruding nipples through the bra cups. The automatic bone shift is removed; the nipple/areola shape sliders (puffiness, thickness, depth) are zeroed when a top is worn, which keeps the body flat behind the garment without moving the tips outward. The nude body keeps the card's areola colour.
+
 ## [0.18.3] - 2026-12-05
 
 ### Fixed

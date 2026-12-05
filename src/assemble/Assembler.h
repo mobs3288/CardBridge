@@ -79,7 +79,7 @@ struct AssembleOptions {
     // drop to 0 and the offset is at most nippleInsideOffset.
     float nippleOffset = 0.0f;
     bool nippleInside = false;
-    float nippleInsideOffset = -0.03f;
+    float nippleInsideOffset = 0.0f;
     float areolaSize = -1.0f;              // the areola size (a property of the body's material: shader _nipsize); negative = the card's
     // Nipple / areola colour. w > 0: use rgb; w <= 0: keep the card's own nipColor. The default is a natural, muted dusty rose:
     // the card's pale skin tone leaves a flat, nearly invisible areola, and a fully saturated pink reads as an anime cue rather than a body.
