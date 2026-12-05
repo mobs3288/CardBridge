@@ -2,6 +2,12 @@
 
 All notable changes to CardBridge are documented here, following [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). CardBridge did not keep a changelog before 0.3.0; entries for earlier releases were reconstructed from the git history and the release notes that shipped with those releases, and are not expanded beyond what those show.
 
+## [0.18.7] - 2026-12-06
+
+### Fixed
+
+- **Makeup id 0 no longer paints the list's row-0 placeholder over the face.** Most cards have 0 (none) for the base makeup's paint, cheek, eye-shadow and lip slots; binding the row-0 texture painted its placeholder over the face (a white brow-shaped eye-shadow/paint above the eyes, a default cheek). Zero slots now bind a transparent no-op and a zero colour, matching the game's null texture.
+
 ## [0.18.6] - 2026-12-05
 
 ### Fixed

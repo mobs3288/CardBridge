@@ -3636,16 +3636,26 @@ Scene Assemble(const card::Card& card, resolve::Resolver& resolver, const Assemb
                 };
                 std::vector<TexInput> texs = {{"_MainTex", base}, {"_ColorMask", mask}};
                 std::vector<std::pair<std::string, Vec4>> props = {{"_Color", skinColor}, {"_Color2", vec4Of(card.body.at("skinSubColor"))}};
+                // Makeup id 0 is "none" in the card (the base makeup's paint/cheek/eye-shadow/lip slots are 0 for
+                // most cards). Binding the list's row 0 instead painted its placeholder over the face - a white
+                // brow-shaped paint/eye-shadow above the eyes and a default cheek. A transparent no-op texel keeps
+                // the create shader's slot empty exactly as the game's null texture does.
+                auto noneTex = std::make_shared<unity::TextureData>();
+                noneTex->name = "none";
+                noneTex->width = noneTex->height = 1;
+                noneTex->rgba = {0, 0, 0, 0};
                 const char* paintTex[2] = {"_Texture3", "_Texture7"};
                 const char* paintCol[2] = {"_Color3", "_Color7"};
                 const char* paintVec[2] = {"_paint1", "_paint2"};
                 for (size_t k = 0; k < 2; ++k) {
-                    texs.push_back({paintTex[k], rowTexture(405, mk.at("paintId").at(k).asInt(), pre + "ChaFileMakeup.paintId", "PaintTex", "paint" + std::to_string(k + 1))});
-                    props.emplace_back(paintCol[k], vec4Of(mk.at("paintColor").at(k)));
+                    const int64_t pid = mk.at("paintId").at(k).asInt();
+                    texs.push_back({paintTex[k], pid == 0 ? noneTex : rowTexture(405, pid, pre + "ChaFileMakeup.paintId", "PaintTex", "paint" + std::to_string(k + 1))});
+                    props.emplace_back(paintCol[k], pid == 0 ? Vec4{0, 0, 0, 0} : vec4Of(mk.at("paintColor").at(k)));
                     props.emplace_back(paintVec[k], layout(mk.at("paintLayout").at(k), false));
                 }
-                texs.push_back({"_Texture4", rowTexture(402, mk.at("cheekId").asInt(), pre + "ChaFileMakeup.cheekId", "CheekTex", "cheek")});
-                props.emplace_back("_Color4", vec4Of(mk.at("cheekColor")));
+                const int64_t cheekId = mk.at("cheekId").asInt();
+                texs.push_back({"_Texture4", cheekId == 0 ? noneTex : rowTexture(402, cheekId, pre + "ChaFileMakeup.cheekId", "CheekTex", "cheek")});
+                props.emplace_back("_Color4", cheekId == 0 ? Vec4{0, 0, 0, 0} : vec4Of(mk.at("cheekColor")));
                 auto lip = rowTexture(404, faceV.at("lipLineId").asInt(), "ChaFileFace.lipLineId", "LiplineTex", "lipline");
                 if (lip) {
                     // Both strokes of the lip-line texture are preserved as authored: detecting them separately lets the
@@ -3690,13 +3700,13 @@ Scene Assemble(const card::Card& card, resolve::Resolver& resolver, const Assemb
                     faceOverlayTex.clear();
                     faceOverlayColors.clear();
                     auto addOverlay = [&](const char* texName, const char* colName, int category, int64_t id, const std::string& prop, const char* key, const char* what, Vec4 col) {
-                        auto t = rowTexture(category, id, prop, key, what);
+                        auto t = id == 0 ? noneTex : rowTexture(category, id, prop, key, what);
                         int idx = -1;   // "none": the game clears the slot
                         if (t) { auto copy = t->rgba; idx = b.addSceneTexture(t->name, "face overlay", t->width, t->height, std::move(copy));
                             scene.textures[static_cast<size_t>(idx)].clamp = t->wrapMode == 1;
                             scene.textures[static_cast<size_t>(idx)].srgb = t->colorSpace == 1; }
                         faceOverlayTex.emplace_back(texName, idx);
-                        faceOverlayColors.emplace_back(colName, col);
+                        faceOverlayColors.emplace_back(colName, id == 0 ? Vec4{0, 0, 0, 0} : col);
                     };
                     addOverlay("_overtex1", "_overcolor1", 403, mk.at("lipId").asInt(), pre + "ChaFileMakeup.lipId", "LipTex", "lip", vec4Of(mk.at("lipColor")));
                     addOverlay("_overtex3", "_overcolor3", 401, mk.at("eyeshadowId").asInt(), pre + "ChaFileMakeup.eyeshadowId", "EyeshadowTex", "eyeshadow", vec4Of(mk.at("eyeshadowColor")));
