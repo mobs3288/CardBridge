@@ -2,6 +2,12 @@
 
 All notable changes to CardBridge are documented here, following [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). CardBridge did not keep a changelog before 0.3.0; entries for earlier releases were reconstructed from the git history and the release notes that shipped with those releases, and are not expanded beyond what those show.
 
+## [0.18.3] - 2026-12-05
+
+### Fixed
+
+- **The nude body keeps its 0.7.11 nipple colour, and a worn top still hides it.** 0.18.2 masked the areola overlay whenever the outfit had a top, which left the body texture's pale areola showing as a white ring (easy to see in the nude view). The card's areola overlay is restored, and the nipple/areola is retracted further (3 cm into the chest, with the nipple-thickness slider zeroed) when the outfit wears a top, so the clothed chest has no ring and the nude body keeps its authored colour.
+
 ## [0.18.2] - 2026-12-05
 
 ### Added

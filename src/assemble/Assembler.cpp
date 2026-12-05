@@ -313,6 +313,7 @@ Overrides bodyShapeOverrides(const card::Card& card, resolve::Resolver& resolver
         v[13] = v[13] + (1.0f - v[13]) * std::min(1.0f, std::max(0.0f, nip));
         if (nipInside) v[13] = std::min(v[13], 0.0f);
         if (nipInside) v[11] = 0.0f;   // the areola dome flat too: it is what shows as a pale disc through thin clothes
+        if (nipInside && v.size() > 12) v[12] = 0.0f;   // nipple thickness: no ring around the tip under a top
     }
     for (size_t i = 0; i < v.size(); ++i) shape::ChangeValue(S, anm, cats, static_cast<int>(i), v[i]);
     if (std::getenv("CARDBRIDGE_DEBUG_SHAPE"))
@@ -2952,20 +2953,7 @@ Scene Assemble(const card::Card& card, resolve::Resolver& resolver, const Assemb
                             }
                             const Vec4 nipColour = automaticPink ? Vec4{opt.nippleColour.x, opt.nippleColour.y, opt.nippleColour.z, 1.0f}
                                                                    : vec4Of(bd.at("nipColor"));
-                            // The game masks the nipple / areola overlay wherever the outfit's clothing covers the body. The
-                            // baked body texture has no such coverage mask, so with a top worn the areola would stay painted
-                            // on the skin and show through the garment wherever the body pokes past it (the bright ring on a
-                            // bra cup). Under a top the game shows plain skin, so bind a transparent no-op texel; nude outfits
-                            // keep the card's own areola.
-                            const bool nipCovered = opt.nippleInside || card::OutfitWearsTop(card, opt.outfit);
-                            if (nipCovered) {
-                                static const uint8_t clear[4] = {0, 0, 0, 0};
-                                const int hidden = b.addSceneTexture("nipple_masked", "body overlay", 1, 1, std::vector<uint8_t>(clear, clear + 4));
-                                bodyOverlayTex.emplace_back("_overtex1", hidden);
-                                bodyOverlayColors.emplace_back("_overcolor1", Vec4{0, 0, 0, 0});
-                            } else {
-                                addOverlayTexture("_overtex1", "_overcolor1", nipOverlay, nipColour);
-                            }
+                            addOverlayTexture("_overtex1", "_overcolor1", nipOverlay, nipColour);
                             addOverlay("_overtex2", "_overcolor2", 424, bd.at("underhairId").asInt(), "ChaFileBody.underhairId", "UnderhairTex", "underhair", vec4Of(bd.at("underhairColor")));
                             bodyOverlayColors.emplace_back("_nipsize", Vec4{opt.areolaSize >= 0 ? opt.areolaSize : static_cast<float>(bd.at("areolaSize").asFloat()), 0, 0, 0});
                         } else {
