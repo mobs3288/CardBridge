@@ -71,6 +71,18 @@ void PanelListClick(int x, int y, const PanelLayout& l) {
         }
         const int ry = l.partsTop + idx * kRowH - ScrollPx(g.partPos);
         const POINT cp{x, y};
+        // Clicking the missing-mod "i" icon opens its information popup instead of toggling the part.
+        const auto& pp = L->scene.parts[static_cast<size_t>(row.part)];
+        {
+            const RECT irect = ModInfoIconRect(pp, ry);
+            if (std::getenv("CARDBRIDGE_DEBUG_MISSING"))
+                std::fprintf(stderr, "list click x=%d y=%d part=%d '%s' ry=%d icon=%ld..%ld,%ld..%ld\n", x, y, row.part, pp.id.c_str(), ry,
+                             irect.left, irect.right, irect.top, irect.bottom);
+            if (irect.left != irect.right && PtInRect(&irect, cp)) {
+                ShowMissingModInfo(pp, L->card, L->outfit);
+                return;
+            }
+        }
         const RECT delChip = DeleteChipRect(ry);
         if (PtInRect(&delChip, cp)) { DeletePart(row.part); return; }   // x chip: gone from preview and export
         if (static_cast<size_t>(row.part) >= g.hidden.size()) return;
@@ -1186,6 +1198,18 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 if (idx >= 0) {
                     g.hoverRow = idx;
                     if (rows[static_cast<size_t>(idx)].part >= 0) g.hoverPart = rows[static_cast<size_t>(idx)].part;
+                }
+                // Hover over a missing-mod "i" icon: highlight it so a click opens its information popup.
+                std::string newHoverId;
+                if (g.hoverPart >= 0 && L) {
+                    const auto& hp = L->scene.parts[static_cast<size_t>(g.hoverPart)];
+                    const int hy = l.partsTop + g.hoverRow * kRowH - ScrollPx(g.partPos);
+                    const RECT irect = ModInfoIconRect(hp, hy);
+                    if (irect.left != irect.right && PtInRect(&irect, POINT{x, y})) newHoverId = hp.id;
+                }
+                if (newHoverId != g.modInfoHoverId) {
+                    g.modInfoHoverId = newHoverId;
+                    InvalidatePanelBand(l.partsTop, l.partsBottom);
                 }
             }
         }

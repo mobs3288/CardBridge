@@ -2,6 +2,18 @@
 
 All notable changes to CardBridge are documented here, following [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). CardBridge did not keep a changelog before 0.3.0; entries for earlier releases were reconstructed from the git history and the release notes that shipped with those releases, and are not expanded beyond what those show.
 
+## [0.18.2] - 2026-12-05
+
+### Added
+
+- **Missing-mod information in the viewer's Parts list.** A part whose resolution failed because a mod is not installed now shows a small "i" icon; clicking it opens a dialog with the mod's name, GUID, version, author, bundle/asset and the outfit component that requires it. Parts with no geometry - the ones that most need the explanation - get the icon too.
+
+### Fixed
+
+- **Eyes keep the card's own iris and the MMD view no longer shows a black rectangle.** The MaterialEditor `cf_m_hitomi_00` MainTex override is composed into the generated eye only when the card's pupil row has no real iris; when the card supplies a pupil (as most cards do) the game's generated eye is kept. Face-paint (`toon_eye*`) materials are no longer run through the UV-flat shader bake, which painted the eye atlas's lid/shadow over the iris quad, and the GPU fallback now applies the material's `_MainTex_ST` (the eye-look controller's iris placement).
+- **The nipple/areola overlay is masked under a worn top.** With clothes on, the baked body skin now binds a transparent no-op `_overtex1` instead of the card's areola overlay, so the bright areola ring no longer shows over a bra cup. Nude outfits keep the card's own areola.
+- **A missing-mod part with no meshes can open its information popup.** The earlier click guard skipped exactly the parts the icon exists for.
+
 ## [0.18.1] - 2026-11-30
 
 ### Fixed

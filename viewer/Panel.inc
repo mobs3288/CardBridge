@@ -1,5 +1,52 @@
 // viewer fragment: panel, progress overlay, paint (included in order by main.cpp)
 
+// The "i" information icon's panel rect for a part row drawn at vertical position `y`, or an empty
+// rect when the part has no missing-mod info icon to show. Mirrors the icon drawn in DrawPanel so
+// hover and click hit-testing use the exact same geometry.
+RECT ModInfoIconRect(const assemble::ScenePart& p, int y) {
+    if (p.status != "missing-mod" && p.status != "missing-list-entry" && p.status != "missing-bundle")
+        return {};
+    if (p.modGuid.empty() && p.modName.empty()) return {};
+    return RECT{34, y + 3, 34 + 14, y + 3 + kRowH - 6};
+}
+
+// Builds the missing-mod information popup body for a scene part, reusing the data the resolver
+// already collected (mod name, GUID, bundle/asset, which outfit/component requires it).
+std::string BuildMissingModInfo(const assemble::ScenePart& p, const card::Card& card, int outfit) {
+    std::string out;
+    out += "The part \"" + p.id + "\" (" + p.label + ") requires a mod that is not installed.\n\n";
+    if (!p.modName.empty()) out += "Mod: " + p.modName + "\n";
+    if (!p.modGuid.empty()) out += "GUID: " + p.modGuid + "\n";
+    if (!p.modVersion.empty()) out += "Version: " + p.modVersion + "\n";
+    if (!p.modAuthor.empty()) out += "Author: " + p.modAuthor + "\n";
+    if (!p.detail.empty()) out += "Reason: " + p.detail + "\n";
+    out += "Status: " + p.status + "\n";
+    if (!p.bundle.empty()) out += "Bundle: " + p.bundle + "\n";
+    if (outfit >= 0) out += "Required by: outfit " + std::to_string(outfit + 1) + ", component \"" + p.property + "\"\n";
+    else out += "Required by: component \"" + p.property + "\"\n";
+    out += "\nInstall the mod (or remove the part that needs it) to make this part render again.";
+    return out;
+}
+
+void ShowMissingModInfo(const assemble::ScenePart& p, const card::Card& card, int outfit) {
+    g.modInfoDialogText = BuildMissingModInfo(p, card, outfit);
+    g.modInfoDialogOpen = true;
+    if (std::getenv("CARDBRIDGE_DEBUG_MISSING")) std::fprintf(stderr, "missing-mod info: %s\n", g.modInfoDialogText.c_str());
+    HWND owner = g.hwnd;
+    TASKDIALOGCONFIG cfg{};
+    cfg.cbSize = sizeof(cfg);
+    cfg.hwndParent = owner;
+    cfg.pszWindowTitle = L"CardBridge - Missing mod";
+    cfg.dwFlags = TDF_ALLOW_DIALOG_CANCELLATION | TDF_SIZE_TO_CONTENT;
+    cfg.dwCommonButtons = TDCBF_OK_BUTTON | TDCBF_CANCEL_BUTTON;
+    cfg.pszMainInstruction = L"A required mod is not installed";
+    std::wstring w = Utf8ToWide(g.modInfoDialogText);
+    cfg.pszContent = w.c_str();
+    cfg.nDefaultButton = IDOK;
+    TaskDialogIndirect(&cfg, nullptr, nullptr, nullptr);
+    g.modInfoDialogOpen = false;
+}
+
 void DrawPanel(ui::Surface& s, const RECT& clip) {
     std::shared_ptr<Loaded> L = Current();
     std::string modsInfo;
@@ -310,6 +357,20 @@ void DrawPanel(ui::Surface& s, const RECT& clip) {
                         const auto& p = L->scene.parts[static_cast<size_t>(row.part)];
                         const bool off = static_cast<size_t>(row.part) < g.hidden.size() && g.hidden[static_cast<size_t>(row.part)];
                         const bool ok = p.status == "resolved-base" || p.status == "resolved-mod";
+                        // Missing-mod information icon: an "i" the user can click to learn which mod the
+                        // part needs and why it is unavailable. Only drawn when the part's resolution
+                        // failed because of a missing mod (the resolver already detected this).
+                        bool hasInfoIcon = false;
+                        if (!ok && (p.status == "missing-mod" || p.status == "missing-list-entry" || p.status == "missing-bundle") &&
+                            (!p.modGuid.empty() || !p.modName.empty())) {
+                            hasInfoIcon = true;
+                            const int ix = 34, iw = 14, ih = kRowH - 6;
+                            const RECT irect{ix, y + 3, ix + iw, y + 3 + ih};
+                            s.FillRound(irect, ui::kRadSm, g.modInfoHoverId == p.id ? ui::kSelect : ui::kCardHi);
+                            s.StrokeRound(irect, ui::kRadSm, ui::kLineHi);
+                            s.TextCentered(g.fontSemi, ui::kText, irect, "i");
+                            if (g.modInfoHoverId == p.id) g.modInfoIconRect = irect;
+                        }
                         if (hot) {
                             s.FillRound(RECT{8, y + 1, kPanel - 8, y + kRowH - 1}, ui::kRad, ui::kSelect);
                             s.FillRound(RECT{8, y + 4, 11, y + kRowH - 4}, 1, ui::kAccent);
@@ -323,8 +384,10 @@ void DrawPanel(ui::Surface& s, const RECT& clip) {
                         if (gizmo && GizmoPartSelected() == row.part)
                             name += g.gizmoMode == 0 ? "  xyz" : g.gizmoMode == 1 ? "  rot" : "  size";
                         // Name and the right-aligned triangle count share the row; the chips sit at its right end.
-                        const RECT partClip{38, y, gizmo ? kPanel - 164 : kPanel - 142, y + kRowH};
-                        s.Text(g.fontMono, col, 38, y + 3, ClipText(name, gizmo ? 26 : 32), &partClip);
+                        // The "i" info icon sits between the checkbox and the name, so shift the name right for it.
+                        const int nameX = hasInfoIcon ? 50 : 38;
+                        const RECT partClip{nameX, y, gizmo ? kPanel - 164 : kPanel - 142, y + kRowH};
+                        s.Text(g.fontMono, col, nameX, y + 3, ClipText(name, gizmo ? 26 : 32), &partClip);
                         const std::string tris = Count(static_cast<size_t>(row.part) < L->partTriangles.size() ? L->partTriangles[static_cast<size_t>(row.part)] : 0);
                         s.TextRight(g.fontSmall, off ? ui::kFaint : ui::kDim, kPanel - 122, y + 4, tris);
                         if (gizmo) {

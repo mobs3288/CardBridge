@@ -303,7 +303,7 @@ float4 ps() : SV_Target { return color; }
         auto compile = reinterpret_cast<CompileFn>(reinterpret_cast<void*>(GetProcAddress(dll, "D3DCompile")));
         if (!compile) return false;
         static const char src[] = R"HLSL(
-cbuffer C : register(b0) { float4 r0, r1, r2, r3, diffuse, shadow, light; float4 ramp[32]; float4 l0, l1, l2, mmd, sph; float4 alphaGate; };   // shadow.w = 2: shade through ramp (a material's toon ramp, top = lit); alphaGate.x = 1: discard fragments at c.a < 0.5 (opaque path)
+cbuffer C : register(b0) { float4 r0, r1, r2, r3, diffuse, shadow, light; float4 ramp[32]; float4 l0, l1, l2, mmd, sph; float4 alphaGate, mainST; };   // shadow.w = 2: shade through ramp (a material's toon ramp, top = lit); alphaGate.x = 1: discard fragments at c.a < 0.5 (opaque path); mainST = _MainTex_ST
 // sph.x: the PMX sphere map in t2, 1 multiplies, 2 adds (looked up by the normal's screen x and y, as MMD does).
 // MikuMikuDance's look (the "as exported" view): mmd.x = 1 the material takes self-shadow (l0..l2: world -> shadow map, z = depth),
 // mmd.y = 1 the ground shadow pass (the mesh flattened along the light onto the floor at height mmd.z, drawn in `diffuse`), mmd.w the model's radius.
@@ -320,18 +320,22 @@ VO vs(VI i) {
     return o;
 }
 float4 ps(VO i) : SV_Target {
+    // Unity's per-material _MainTex_ST: the eye-look controller and MaterialEditor tiling place the
+    // atlas region inside the mesh UVs. The game shaders apply it; the fallback must too, or the eye
+    // quad samples the whole iris atlas (the lid included) instead of the small iris the card shows.
+    const float2 uv = i.uv * mainST.xy + mainST.zw;
     // Shadow passes. The material flags choose which meshes cast, but only the texture knows which texels of a hair card, lace or
     // MaterialEditor cut-out are actually there: a solid whole-mesh shadow is the bald UV-sheet shadow the PMX flags alone cannot avoid.
     // MikuMikuDance has no per-fragment shadow alpha test; the as-exported view can do it, so it does.
     if (mmd.x > 1.5) {   // the self-shadow map: depth only, cut texels do not cast
-        clip(t0.Sample(s0, i.uv).a - 0.5);
+        clip(t0.Sample(s0, uv).a - 0.5);
         return 0;
     }
     if (mmd.y > 0.5) {   // the ground shadow: the model flattened along the light, in one flat shade
-        clip(t0.Sample(s0, i.uv).a - 0.5);
+        clip(t0.Sample(s0, uv).a - 0.5);
         return diffuse;
     }
-    float4 c = t0.Sample(s0, i.uv) * diffuse;
+    float4 c = t0.Sample(s0, uv) * diffuse;
     // The opaque path (alphaGate.x = 1, bucket 0 in the draw loop): discard transparent fragments so a cutout mesh does not
     // draw as a solid polygon - a bra's diamond pasties, a top's alpha-tested panels, a black-fallback stripe. The shadow
     // passes above already test alpha for the same reason; the main path must too, or every fragment with c.a < 0.5 renders.
@@ -380,7 +384,7 @@ float4 ps(VO i) : SV_Target {
             {"TEXCOORD", 0, DXGI_FORMAT_R32G32_FLOAT, 0, offsetof(GVert, uv), D3D11_INPUT_PER_VERTEX_DATA, 0}};
         ok = ok && SUCCEEDED(dev->CreateInputLayout(el, 4, vb->GetBufferPointer(), vb->GetBufferSize(), &fbIl));
         D3D11_BUFFER_DESC bd{};
-        bd.ByteWidth = (7 + 32 + 5 + 1) * 16; bd.Usage = D3D11_USAGE_DEFAULT; bd.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
+        bd.ByteWidth = (7 + 32 + 5 + 2) * 16; bd.Usage = D3D11_USAGE_DEFAULT; bd.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
         ok = ok && SUCCEEDED(dev->CreateBuffer(&bd, nullptr, &fbCb));
         Rel(vb); Rel(pb); Rel(err);
         return ok;
@@ -1769,6 +1773,13 @@ bool GpuView::RenderImpl(const ViewCamera& cam, int W, int H, const std::vector<
     float LS[4][4] = {{0, 0, 0, 0}, {0, 0, 0, 0}, {0, 0, 0, 0}, {0, 0, 0, 1}};   // world -> shadow map (x, y in -1..1, depth 0..1)
     bool selfShadow = false;
     const bool fallbackOk = I.fbVs && I.fbPs && I.fbIl && I.fbCb;
+    // The fallback shader applies the material's _MainTex_ST (the eye-look controller and
+    // MaterialEditor tiling rely on it); identity when the material has no such binding.
+    auto SetMainSt = [](float* cbv, const assemble::SceneMaterial& mat) {
+        float s = 1.0f, t = 1.0f, o = 0.0f, p = 0.0f;
+        for (const auto& tb : mat.texProps) if (tb.name == "_MainTex") { s = tb.st.x; t = tb.st.y; o = tb.st.z; p = tb.st.w; break; }
+        cbv[45 * 4 + 0] = s; cbv[45 * 4 + 1] = t; cbv[45 * 4 + 2] = o; cbv[45 * 4 + 3] = p;
+    };
     GPUDBG("pass setup: plain=%d fallbackOk=%d fallbackMaterials=%zu\n", I.plain ? 1 : 0, fallbackOk ? 1 : 0, I.fallbackMats);
     if (I.plain && fallbackOk) {
         if (I.looks.size() != scene.materials.size()) {
@@ -1822,6 +1833,8 @@ bool GpuView::RenderImpl(const ViewCamera& cam, int W, int H, const std::vector<
             const bool clamp = mat.texture >= 0 && static_cast<size_t>(mat.texture) < scene.textures.size() && scene.textures[static_cast<size_t>(mat.texture)].clamp;
             ctx->PSSetShaderResources(0, 1, &ft->srv);
             ctx->PSSetSamplers(0, 1, clamp ? &I.samplerClamp : &I.samplerWrap);
+            SetMainSt(cbv, mat);
+            ctx->UpdateSubresource(I.fbCb, 0, nullptr, cbv, 0, 0);
         };
         if (I.MakeShadowMap()) {
             selfShadow = true;
@@ -1976,7 +1989,7 @@ bool GpuView::RenderImpl(const ViewCamera& cam, int W, int H, const std::vector<
                     }
                     if (!sh || !sh->ok) {
                         if (!I.fbVs || !I.fbPs || !I.fbIl || !I.fbCb) { if (!matSkipped[static_cast<size_t>(gs.material)]) { matSkipped[static_cast<size_t>(gs.material)] = 1; ++I.skipped; } continue; }
-                        float cbv[(7 + 32 + 5 + 1) * 4] = {};
+                        float cbv[(7 + 32 + 5 + 2) * 4] = {};
                         for (int r = 0; r < 4; ++r) for (int col = 0; col < 4; ++col) cbv[r * 4 + col] = M[r][col];
                         // The fallback shader discards c.a < 0.5 on the opaque path, except for the opaque shader family
                         // (main_clothes_opaque & friends): the game draws those fragments regardless of the texture's alpha,
@@ -1985,6 +1998,7 @@ bool GpuView::RenderImpl(const ViewCamera& cam, int W, int H, const std::vector<
                         // path keeps its existing alpha test unchanged.
                         const bool ignoresAlpha = assemble::IgnoresTextureAlpha(*I.scene, mat);
                         cbv[44] = (bucket == 0 && !ignoresAlpha) ? 1.0f : 0.0f;   // alphaGate.x
+                        SetMainSt(cbv, mat);
                         const float lit[4] = {L[0], L[1], L[2], 0.0f};
                         const auto lin = [](float c) { return LinearLight() ? ToLinear(c) : c; };
                         if (look) {   // MMD's lit colour: diffuse times its light (154/255) plus ambient, at most 1; no two-step shade without a ramp

@@ -2952,7 +2952,20 @@ Scene Assemble(const card::Card& card, resolve::Resolver& resolver, const Assemb
                             }
                             const Vec4 nipColour = automaticPink ? Vec4{opt.nippleColour.x, opt.nippleColour.y, opt.nippleColour.z, 1.0f}
                                                                    : vec4Of(bd.at("nipColor"));
-                            addOverlayTexture("_overtex1", "_overcolor1", nipOverlay, nipColour);
+                            // The game masks the nipple / areola overlay wherever the outfit's clothing covers the body. The
+                            // baked body texture has no such coverage mask, so with a top worn the areola would stay painted
+                            // on the skin and show through the garment wherever the body pokes past it (the bright ring on a
+                            // bra cup). Under a top the game shows plain skin, so bind a transparent no-op texel; nude outfits
+                            // keep the card's own areola.
+                            const bool nipCovered = opt.nippleInside || card::OutfitWearsTop(card, opt.outfit);
+                            if (nipCovered) {
+                                static const uint8_t clear[4] = {0, 0, 0, 0};
+                                const int hidden = b.addSceneTexture("nipple_masked", "body overlay", 1, 1, std::vector<uint8_t>(clear, clear + 4));
+                                bodyOverlayTex.emplace_back("_overtex1", hidden);
+                                bodyOverlayColors.emplace_back("_overcolor1", Vec4{0, 0, 0, 0});
+                            } else {
+                                addOverlayTexture("_overtex1", "_overcolor1", nipOverlay, nipColour);
+                            }
                             addOverlay("_overtex2", "_overcolor2", 424, bd.at("underhairId").asInt(), "ChaFileBody.underhairId", "UnderhairTex", "underhair", vec4Of(bd.at("underhairColor")));
                             bodyOverlayColors.emplace_back("_nipsize", Vec4{opt.areolaSize >= 0 ? opt.areolaSize : static_cast<float>(bd.at("areolaSize").asFloat()), 0, 0, 0});
                         } else {
@@ -3558,6 +3571,7 @@ Scene Assemble(const card::Card& card, resolve::Resolver& resolver, const Assemb
                 // colours by the gradation mask; white: base and sub colour).
                 const bool isWhite = rendererName == "cf_Ohitomi_L" || rendererName == "cf_Ohitomi_R";
                 const bool isIris = rendererName == "cf_Ohitomi_L02" || rendererName == "cf_Ohitomi_R02";
+                if (isIris && tex) scene.cardEyeHasPupil = true;
                 if (isWhite) {
                     int job = createJob("cf_m_eyewhite_create", {{"_MainTex", tex}}, {{"_Color", colorOf("whiteBaseColor")}, {"_Color2", colorOf("whiteSubColor")}}, 512);
                     if (job >= 0) return job;
@@ -4647,12 +4661,12 @@ Scene Assemble(const card::Card& card, resolve::Resolver& resolver, const Assemb
         exporter::RunCreateJobs(scene);
     }
     log("create materials done");
-    // A MaterialEditor MainTex edit on the shared KK/KKS eye material is an authored iris image, but it is drawn
-    // with EyeLookMaterialControll's _MainTex_ST, which belongs to cf_m_eye_create_result's layout. Binding the raw
-    // edit there samples black padding into the iris instead of using the generated texture's clamped atlas.
-    // Compose the authored pixels into the generated result's alpha/layout instead: the shader keeps its expected UV
-    // transform and the card keeps its authored colours. The operation is driven entirely by texture alpha bounds.
-    if (!materialEdits.empty()) {
+    // A MaterialEditor MainTex edit on the shared KK/KKS eye material can carry an authored iris image. When the
+    // card's own pupil row supplied the eye create job a real iris, that generated eye is the maker's eye and the
+    // override is ignored: composing the whole authored eye into the result painted its lid over the iris quad (a
+    // black eye in every view). Only cards without a real iris texture fall back to the override, composed into the
+    // generated layout so EyeLookMaterialControll's _MainTex_ST still samples the expected atlas.
+    if (!materialEdits.empty() && !scene.cardEyeHasPupil && !std::getenv("CARDBRIDGE_NO_EYE_COMPOSE")) {
         const int meIris = materialEdits.mainTexFor(outfit, card::MaterialEdits::Character, 0, "cf_m_hitomi_00");
         card::MaterialEdits::Image authored;
         if (meIris >= 0 && materialEdits.decode(meIris, authored) && authored.width > 0 && authored.height > 0) {
@@ -4664,6 +4678,26 @@ Scene Assemble(const card::Card& card, resolve::Resolver& resolver, const Assemb
             }
             std::vector<int> irises;
             if (ax1 >= ax0 && ay1 >= ay0) {
+                // The authored image is a whole eye (lid, iris, sclera). Only its iris belongs in the generated
+                // iris texture: stretching the whole eye there painted the lid across the eye opening (the black
+                // band in the viewer). Find the coloured iris region in both images and replace only that.
+                auto colourBox = [](const std::vector<uint8_t>& px, int w, int h, int x0, int y0, int x1, int y1) {
+                    int bx0 = x1 + 1, by0 = y1 + 1, bx1 = -1, by1 = -1;
+                    for (int y = y0; y <= y1; ++y) for (int x = x0; x <= x1; ++x) {
+                        const uint8_t* p = &px[(static_cast<size_t>(y) * w + x) * 4];
+                        if (p[3] < 32) continue;
+                        const int mx = std::max({p[0], p[1], p[2]}), mn = std::min({p[0], p[1], p[2]});
+                        if (mx - mn < 12 || mx < 30 || mx > 245) continue;   // skip the black lid / white sclera and highlights
+                        bx0 = std::min(bx0, x); by0 = std::min(by0, y);
+                        bx1 = std::max(bx1, x); by1 = std::max(by1, y);
+                    }
+                    return std::array<int, 4>{bx0, by0, bx1, by1};
+                };
+                const auto authoredIris = colourBox(authored.rgba, authored.width, authored.height, ax0, ay0, ax1, ay1);
+                const int sx0 = authoredIris[2] >= authoredIris[0] ? authoredIris[0] : ax0;
+                const int sy0 = authoredIris[2] >= authoredIris[0] ? authoredIris[1] : ay0;
+                const int sx1 = authoredIris[2] >= authoredIris[0] ? authoredIris[2] : ax1;
+                const int sy1 = authoredIris[2] >= authoredIris[0] ? authoredIris[3] : ay1;
                 for (size_t ti = 0; ti < scene.textures.size(); ++ti) {
                     auto& dst = scene.textures[ti];
                     if (dst.source != "create material cf_m_eye_create" || dst.width <= 0 || dst.height <= 0) continue;
@@ -4674,13 +4708,19 @@ Scene Assemble(const card::Card& card, resolve::Resolver& resolver, const Assemb
                         dx1 = std::max(dx1, x); dy1 = std::max(dy1, y);
                     }
                     if (dx1 < dx0 || dy1 < dy0) continue;
-                    for (int y = dy0; y <= dy1; ++y) for (int x = dx0; x <= dx1; ++x) {
-                        const float fx = static_cast<float>(x - dx0) / static_cast<float>(dx1 - dx0) * static_cast<float>(ax1 - ax0) + ax0;
-                        const float fy = static_cast<float>(y - dy0) / static_cast<float>(dy1 - dy0) * static_cast<float>(ay1 - ay0) + ay0;
-                        const int sx = std::max(ax0, std::min(ax1, static_cast<int>(fx + 0.5f)));
-                        const int sy = std::max(ay0, std::min(ay1, static_cast<int>(fy + 0.5f)));
+                    const auto dstIris = colourBox(dst.rgba, dst.width, dst.height, dx0, dy0, dx1, dy1);
+                    const int tx0 = dstIris[2] >= dstIris[0] ? dstIris[0] : dx0;
+                    const int ty0 = dstIris[2] >= dstIris[0] ? dstIris[1] : dy0;
+                    const int tx1 = dstIris[2] >= dstIris[0] ? dstIris[2] : dx1;
+                    const int ty1 = dstIris[2] >= dstIris[0] ? dstIris[3] : dy1;
+                    for (int y = ty0; y <= ty1; ++y) for (int x = tx0; x <= tx1; ++x) {
+                        const float fx = static_cast<float>(x - tx0) / std::max(1, tx1 - tx0) * static_cast<float>(sx1 - sx0) + sx0;
+                        const float fy = static_cast<float>(y - ty0) / std::max(1, ty1 - ty0) * static_cast<float>(sy1 - sy0) + sy0;
+                        const int sx = std::max(sx0, std::min(sx1, static_cast<int>(fx + 0.5f)));
+                        const int sy = std::max(sy0, std::min(sy1, static_cast<int>(fy + 0.5f)));
                         const size_t di = (static_cast<size_t>(y) * dst.width + x) * 4;
                         const size_t si = (static_cast<size_t>(sy) * authored.width + sx) * 4;
+                        if (authored.rgba[si + 3] < 16) continue;   // the iris box can include a transparent corner
                         dst.rgba[di + 0] = authored.rgba[si + 0];
                         dst.rgba[di + 1] = authored.rgba[si + 1];
                         dst.rgba[di + 2] = authored.rgba[si + 2];

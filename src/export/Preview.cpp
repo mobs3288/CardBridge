@@ -1513,12 +1513,20 @@ void BakeShaderTextures(assemble::Scene& scene, int maxSize, bool lit, std::stri
     }
     float L[3] = {flatL[0], flatL[1], flatL[2]}, camPos[3] = {flatCamPos[0], flatCamPos[1], flatCamPos[2]};
     const unsigned hw = std::getenv("CARDBRIDGE_BAKE_THREADS") ? static_cast<unsigned>(std::atoi(std::getenv("CARDBRIDGE_BAKE_THREADS"))) : std::max(1u, std::thread::hardware_concurrency());
-    int baked = 0, skipTranslucent = 0, skipEmptyBake = 0, skipNoShader = 0, skipKksShader = 0, skipBlackBake = 0;
+    int baked = 0, skipTranslucent = 0, skipEmptyBake = 0, skipNoShader = 0, skipKksShader = 0, skipBlackBake = 0, skipFaceInk = 0;
     const size_t originalTextures = scene.textures.size();
     for (size_t mi = 0; mi < scene.materials.size(); ++mi) {
         if (cancelled && cancelled()) throw Cancelled{};
         auto& mat = scene.materials[mi];
         if (mat.fullyCutByAlpha) continue;   // the game draws nothing for this surface; leave its authored texture alone
+        // Face paint (toon_eye*: iris, eye white, lashes, brows) is already the final ink. The eye-look
+        // controller samples its atlas with _MainTex_ST, which the UV-flat bake cannot reproduce: it
+        // painted the iris quad with the atlas's lid/shadow area, a black band across the eye. Keep the
+        // authored / composed texture, so the viewer and the PMX sample it the way the game does.
+        if (mat.shader.find("toon_eye") != std::string::npos) {
+            ++skipFaceInk;
+            continue;
+        }
         // KKS character shaders (Koikano/*) parse and run for CREATE jobs, but
         // this UV-flattened material bake cannot reproduce their screen-space
         // lighting: it produces transparent sheets that would hide the parts.
@@ -1912,8 +1920,8 @@ void BakeShaderTextures(assemble::Scene& scene, int maxSize, bool lit, std::stri
         scene.warn("materials", std::to_string(skipKksShader) +
                                 " Koikano (KKS) materials kept their baked create-job textures; the UV-flat material bake is not used for them");
     if (report) *report = std::string(lit ? "baked (shaded, front light" : "baked (colour only") + (grade ? ", colour graded" : "") + (toon ? ", toon ramps) " : ") ") + std::to_string(baked) + " material texture(s) through the game's shaders" +
-                          ((skipTranslucent || skipEmptyBake || skipNoShader || skipKksShader || skipBlackBake)
-                               ? " (skipped: " + std::to_string(skipTranslucent) + " translucent, " + std::to_string(skipEmptyBake) + " empty bake, " + std::to_string(skipNoShader) + " no shader, " + std::to_string(skipKksShader) + " KKS shader, " + std::to_string(skipBlackBake) + " black bake)"
+                          ((skipTranslucent || skipEmptyBake || skipNoShader || skipKksShader || skipBlackBake || skipFaceInk)
+                               ? " (skipped: " + std::to_string(skipTranslucent) + " translucent, " + std::to_string(skipEmptyBake) + " empty bake, " + std::to_string(skipNoShader) + " no shader, " + std::to_string(skipKksShader) + " KKS shader, " + std::to_string(skipBlackBake) + " black bake, " + std::to_string(skipFaceInk) + " face ink)"
                                : "");
 }
 

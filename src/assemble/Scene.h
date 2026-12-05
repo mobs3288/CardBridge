@@ -452,6 +452,7 @@ struct Scene {
     std::vector<SceneCollider> colliders;
     std::vector<ScenePoseEntry> pose;   // the bone edits baked into this scene (see BakePose), empty for the rest pose
     FacialFeatureDetection facialFeatures;
+    bool cardEyeHasPupil = false;   // the card's pupil row supplied a real iris to the eye create job (no MaterialEditor override needed)
     NoseRidge noseRidge;   // per-card presentation setting for the head mod's centre nose shading
     bool aposeApplied = false;          // BakePose included the automatic A-pose
     bool chainsSettled = false;         // an item's DynamicBone chains were run to rest (CARDBRIDGE_DYNBONE): they depend on the body's shape, so Reshape cannot redo them

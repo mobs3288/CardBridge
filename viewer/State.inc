@@ -485,6 +485,10 @@ struct App {
     bool animating = false;                   // a list is still easing towards its scroll target
     int hoverRow = -1, hoverPart = -1, hoverButton = 0;   // button: 0 none, 1 open, 2 export, 3 issues, 4 reset, 5 all, 6 MMD, 7 reset clothing, 10+ tabs, 21 export clothing
     int hoverOutfit = -1;                 // slot the cursor is over, for the name line
+    std::string modInfoHoverId;           // scene part id whose missing-mod info ("i") icon is hovered
+    RECT modInfoIconRect{};               // the icon's panel rect (for hit testing)
+    bool modInfoDialogOpen = false;       // the missing-mod information popup is open
+    std::string modInfoDialogText;        // the popup's body text
     int loadingOutfit = -1;               // outfit the worker is assembling, or -1
     int soloPart = -1;
     bool listScroll = false;       // the gesture became a list scroll (the row's click is swallowed)
