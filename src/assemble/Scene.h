@@ -79,6 +79,26 @@ inline bool TextureIsWhiteMask(const SceneTexture& t) {
     return visible;
 }
 
+// True when a skin texture is a near-neutral pale base rather than a tinted skin: the card's face
+// texture before the material's _Color (the body skin colour) is applied. The black atlas padding
+// and the sparse makeup / lash strokes are ignored; a tinted skin (the body, or a card whose face
+// already carries its colour) is not neutral and is left alone.
+inline bool TextureIsNeutralSkin(const SceneTexture& t) {
+    if (t.width <= 0 || t.height <= 0 || t.rgba.size() < static_cast<size_t>(t.width) * static_cast<size_t>(t.height) * 4) return false;
+    double sat = 0.0, lum = 0.0;
+    size_t n = 0;
+    for (size_t i = 0; i < t.rgba.size(); i += 4) {
+        if (t.rgba[i + 3] < 128) continue;
+        const int r = t.rgba[i], g = t.rgba[i + 1], b = t.rgba[i + 2];
+        const double l = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+        if (l <= 30.0) continue;   // black atlas padding
+        sat += std::max({r, g, b}) - std::min({r, g, b});
+        lum += l;
+        ++n;
+    }
+    return n >= 100 && sat / static_cast<double>(n) < 20.0 && lum / static_cast<double>(n) > 180.0;
+}
+
 // True when a shader bake came back as a solid black plate over the texels its mesh covered. `cov`
 // marks covered texels; `img` is the bake's RGBA float buffer. A handful of sparse, dark decal strokes
 // is not a lost colour, so require a solid patch of at least 16 texels before judging a bake.

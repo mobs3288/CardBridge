@@ -2,6 +2,14 @@
 
 All notable changes to CardBridge are documented here, following [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). CardBridge did not keep a changelog before 0.3.0; entries for earlier releases were reconstructed from the git history and the release notes that shipped with those releases, and are not expanded beyond what those show.
 
+## [0.18.5] - 2026-12-05
+
+### Fixed
+
+- **A pale face base now takes the card's skin colour.** A card whose face texture is a near-neutral white base (before the body skin `_Color` is applied) drew a white face over a pink body in the MMD/PMX view. The face skin material now moves its `_Color` into the diffuse when the texture is a neutral skin base; an already-tinted face (the usual pink face texture) is left alone.
+- **Garments worn in an accessory slot no longer draw their MMD edge.** The base-game pants/skirt set in an accessory slot (`o_bot_pants03`) kept its dark-red outline (draw flag 0x10), which appeared as a red stripe down the legs. Clothing-shader accessories (`main_opaque`/`main_clothes`) are now treated as garments, so the edge is off while hair and metal accessories keep theirs.
+- **Closing the eyes hides the eyeline decal.** The game hides the lash line with the closed lid, but the closed-eye expression did not move the separate eyeline mesh, so the lash floated above the closed eye in the viewer and the PMX. Each eyeline mesh gets a synthetic shape that pushes it back into the head, added to every closed-eye expression.
+
 ## [0.18.4] - 2026-12-05
 
 ### Fixed

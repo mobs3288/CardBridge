@@ -293,6 +293,18 @@ MmdLook MmdMaterialLook(const assemble::Scene& scene, const assemble::SceneMater
                 break;
             }
     }
+    // The face skin is a white base mask in the card's MaterialEditor face texture; the game tints it with
+    // the material's _Color (the body skin colour). The bake leaves that base white, so the MMD/PMX face was
+    // white while the body was pink. Move the skin colour into the material, keeping the skin's own lighting.
+    const bool faceSkin = mat.shader.find("main_skin") != std::string::npos && mat.name.rfind("cf_m_face", 0) == 0;
+    if (faceSkin && mat.texture >= 0 && static_cast<size_t>(mat.texture) < scene.textures.size() &&
+        assemble::TextureIsNeutralSkin(scene.textures[static_cast<size_t>(mat.texture)])) {
+        for (const auto& pr : mat.props)
+            if (pr.first == "_Color") {
+                look.diffuse.x = pr.second.x; look.diffuse.y = pr.second.y; look.diffuse.z = pr.second.z;
+                break;
+            }
+    }
     // The face's painted layers (eyes, eye whites, brows, eyelines, nose line: the toon_eye* / toon_nose shaders) and see-through lenses
     // neither cast nor take shadow and get no edge, like the eyes of hand-made PMX models; everything else gets MikuMikuDance's ground
     // shadow, casts and receives self-shadow and has an edge, as those models do (without the flags MMD drew no shadow at all).
@@ -387,11 +399,21 @@ MmdLook MmdMaterialLook(const assemble::Scene& scene, const assemble::SceneMater
 std::vector<char> MmdGarmentMaterials(const assemble::Scene& scene) {
     std::vector<char> garment(scene.materials.size(), 0);
     for (const auto& part : scene.parts) {
-        if (!(part.garment || part.group == "Outfit")) continue;   // group fallback: hand-built scenes and tests
+        const bool outfit = part.garment || part.group == "Outfit";
         for (int mi : part.meshes) {
             if (mi < 0 || static_cast<size_t>(mi) >= scene.meshes.size()) continue;
-            for (const auto& sm : scene.meshes[static_cast<size_t>(mi)].submeshes)
-                if (sm.material >= 0 && static_cast<size_t>(sm.material) < garment.size()) garment[static_cast<size_t>(sm.material)] = 1;
+            for (const auto& sm : scene.meshes[static_cast<size_t>(mi)].submeshes) {
+                if (sm.material < 0 || static_cast<size_t>(sm.material) >= garment.size()) continue;
+                if (outfit) { garment[static_cast<size_t>(sm.material)] = 1; continue; }
+                // A garment prefab worn in an accessory slot without the AccessoryClothes component (the
+                // base-game pants/skirt sets do this) still uses the game's garment shader. Treat it as a
+                // garment so MMD does not draw the material's dark-red edge as a stripe down the legs.
+                if (part.group == "Accessories") {
+                    const auto& mat = scene.materials[static_cast<size_t>(sm.material)];
+                    if (mat.shader.find("main_opaque") != std::string::npos || mat.shader.find("main_clothes") != std::string::npos)
+                        garment[static_cast<size_t>(sm.material)] = 1;
+                }
+            }
         }
     }
     return garment;
