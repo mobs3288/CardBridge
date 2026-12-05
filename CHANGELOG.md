@@ -2,6 +2,12 @@
 
 All notable changes to CardBridge are documented here, following [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). CardBridge did not keep a changelog before 0.3.0; entries for earlier releases were reconstructed from the git history and the release notes that shipped with those releases, and are not expanded beyond what those show.
 
+## [0.18.6] - 2026-12-05
+
+### Fixed
+
+- **The eyeline follows the closing lid instead of vanishing.** 0.18.5 pushed the eyeline decal into the head on closed-eye morphs, which removed the lash line entirely. It now takes the face's own upper-lid drop (about 8 mm down and back) from the blink shape, so the lash stays on the closed lid.
+
 ## [0.18.5] - 2026-12-05
 
 ### Fixed

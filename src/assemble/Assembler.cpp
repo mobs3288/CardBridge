@@ -4219,13 +4219,15 @@ Scene Assemble(const card::Card& card, resolve::Resolver& resolver, const Assemb
             // the closed eye. Give each eyeline mesh a synthetic shape that pushes it back into the head and add
             // that target to every closed-eye expression.
             std::vector<std::pair<int, int>> eyelineShapes;
+            Vec3 eyelineLidBest{0, 0, 0};
+            bool eyelineLidHave = false;
             for (size_t mi = 0; mi < scene.meshes.size(); ++mi) {
                 SceneMesh& m = scene.meshes[mi];
                 if (m.name != "cf_O_eyeline" && m.name != "cf_O_eyeline_low") continue;
                 SceneBlendShape sh;
                 sh.name = "eye_decal_closed";
                 sh.offsets.reserve(m.vertices.size());
-                for (size_t vi = 0; vi < m.vertices.size(); ++vi) sh.offsets.emplace_back(static_cast<uint32_t>(vi), Vec3{0, 0, -0.012f});
+                for (size_t vi = 0; vi < m.vertices.size(); ++vi) sh.offsets.emplace_back(static_cast<uint32_t>(vi), Vec3{0, 0, 0});
                 m.shapes.push_back(std::move(sh));
                 eyelineShapes.emplace_back(static_cast<int>(mi), static_cast<int>(m.shapes.size()) - 1);
             }
@@ -4255,8 +4257,38 @@ Scene Assemble(const card::Card& card, resolve::Resolver& resolver, const Assemb
                             ex.name = std::string(c.label) + " " + std::to_string(ptn) + (open ? " open" : " closed");
                             ex.panel = c.panel;
                             for (const auto& [key, w] : weights) ex.targets.push_back({key.first, key.second, std::min(100.0f, w)});
-                            if (c.label == std::string("Eyes") && !open)
+                            if (c.label == std::string("Eyes") && !open && !eyelineShapes.empty()) {
+                                // The lash line must follow the closing upper lid, not vanish: take the lid's own
+                                // offset from the face's closed shape (the strongest non-zero shape the pattern
+                                // targets) and give that same offset to every eyeline vertex.
+                                int lidMesh = -1, lidShape = -1; size_t lidMoved = 0;
+                                for (const auto& [key, w] : weights) {
+                                    const size_t mi = static_cast<size_t>(key.first), si = static_cast<size_t>(key.second);
+                                    if (mi >= scene.meshes.size() || si >= scene.meshes[mi].shapes.size()) continue;
+                                    const auto& sh = scene.meshes[mi].shapes[si];
+                                    size_t moved = 0;
+                                    for (const auto& [vi, d] : sh.offsets) if (d.x * d.x + d.y * d.y + d.z * d.z > 1e-12f) ++moved;
+                                    if (moved > lidMoved) { lidMoved = moved; lidMesh = key.first; lidShape = key.second; }
+                                }
+                                Vec3 lid{0, 0, 0};
+                                if (lidMesh >= 0 && lidShape >= 0) {
+                                    const auto& sh = scene.meshes[static_cast<size_t>(lidMesh)].shapes[static_cast<size_t>(lidShape)];
+                                    Vec3 sum{0, 0, 0}; int n = 0;
+                                    for (const auto& [vi, d] : sh.offsets) if (d.y < 0.0f) { sum = {sum.x + d.x, sum.y + d.y, sum.z + d.z}; ++n; }
+                                    if (!n) for (const auto& [vi, d] : sh.offsets) { sum = {sum.x + d.x, sum.y + d.y, sum.z + d.z}; ++n; }
+                                    if (n) lid = {sum.x / static_cast<float>(n), sum.y / static_cast<float>(n), sum.z / static_cast<float>(n)};
+                                }
+                                // All closed-eye expressions share one eyeline shape: keep the strongest lid drop (the
+                                // neutral blink), so a later, gentler pattern (a wink) does not weaken the blink's lash.
+                                if (!eyelineLidHave || std::fabs(lid.y) > std::fabs(eyelineLidBest.y)) {
+                                    eyelineLidBest = lid; eyelineLidHave = true;
+                                    for (const auto& [em, es] : eyelineShapes)
+                                        for (auto& [vi, d] : scene.meshes[static_cast<size_t>(em)].shapes[static_cast<size_t>(es)].offsets) d = lid;
+                                }
+                                if (std::getenv("CARDBRIDGE_DEBUG_BLEND"))
+                                    std::fprintf(stderr, "%s: eyeline lid offset (%.4f %.4f %.4f), %zu shape(s)\n", ex.name.c_str(), lid.x, lid.y, lid.z, lidMoved);
                                 for (const auto& [em, es] : eyelineShapes) ex.targets.push_back({em, es, 100.0f});
+                            }
                             {   // the pattern's own name: the strongest shape on the biggest mesh it moves ("kuti_face.f00_a_l_op" -> "a_l_op")
                                 size_t best = 0, bestVerts = 0;
                                 float bestW = -1.0f;
