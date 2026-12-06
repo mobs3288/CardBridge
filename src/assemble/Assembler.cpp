@@ -1,4 +1,4 @@
-#include "assemble/Assembler.h"
+﻿#include "assemble/Assembler.h"
 #include "assemble/FaceFeatures.h"
 #include "assemble/AutoCloth.h"
 #include "assemble/BodySuppression.h"
@@ -1633,7 +1633,7 @@ struct Builder {
         // Imported custom-skeleton diagnostics: how far the inverse bind pose scale is from the cumulative
         // scale of the bone's own transform chain. A bind whose columns are wildly unequal (a sheared or
         // reflected import, or a non-uniform scale with a rotated basis) makes the scale ratio untrustworthy,
-        // so such binds are not judged at all — a reported inconsistency must be real, never a judgment call.
+        // so such binds are not judged at all â€” a reported inconsistency must be real, never a judgment call.
         // A bind that disagrees with a *consistent* hierarchy by more than a fifth is a verified defect the
         // importer cannot fix silently; the 0.20/0.25 thresholds sit far below where the consistent ports
         // measure (they agree to within float precision), so this is not a tuning knob, it is a tripwire.
@@ -2252,7 +2252,7 @@ std::shared_ptr<unity::TextureData> ResolveBodyMask(const MaskLookup& lookup, co
     return nullptr;
 }
 
-// A nose line is an overlay the game draws as near-opaque black with a hard alpha edge — an unrelated dark dash on the
+// A nose line is an overlay the game draws as near-opaque black with a hard alpha edge â€” an unrelated dark dash on the
 // skin. Feather and quieten it so it reads as a soft shadow in the skin's own hue: alpha blending darkens toward the
 // skin colour underneath, whatever the skin tone or the nose texture's authored style, so RGB keeps the authored black
 // (which is also what the toon_nose shader passes through). Two gaussian taps: a tight one keeps the stroke soft but
@@ -2356,7 +2356,7 @@ static void GraftLayerScene(Scene& dst, Scene src, const std::vector<std::string
     bool progress = true;
     // An appended bone keeps its place relative to its parent, not its absolute world from the layer scene:
     // the layer's rig may be shaped differently from the shown character's (the source's ABMX merge), and
-    // an absolute copy would glue the garment to the source's frame — offset from the body it must follow.
+    // an absolute copy would glue the garment to the source's frame â€” offset from the body it must follow.
     auto reanchor = [&](const SceneBone& b, int parentIdx) {
         SceneBone nb = b;
         if (parentIdx >= 0 && parentIdx < static_cast<int>(dst.bones.size()) && b.parent >= 0 && static_cast<size_t>(b.parent) < src.bones.size()) {
@@ -2742,11 +2742,11 @@ Scene Assemble(const card::Card& card, resolve::Resolver& resolver, const Assemb
             const std::string where = fi.modName.empty() ? ("the base lists (" + fi.listItem.get("Name") + ", row " + std::to_string(id) + ")")
                                                          : ("mod " + fi.modName + (fi.modGuid.empty() ? "" : " (" + fi.modGuid + ")") + ", row " + std::to_string(id) + " '" + fi.listItem.get("Name") + "'");
             if (fs.opaqueFraction == 0.0f) {
-                scene.warn(partId, what + ": iris texture '" + texName + "' from " + where + " is fully transparent — the eyes render with no pupil at all");
+                scene.warn(partId, what + ": iris texture '" + texName + "' from " + where + " is fully transparent â€” the eyes render with no pupil at all");
                 return;
             }
             if (fs.achromatic >= 0.55f && fs.value >= 0.59f) {   // base game's flat-white skin (0.66 achromatic); every shipped hitomi <= 0.31
-                scene.warn(partId, what + ": iris texture '" + texName + "' from " + where + " is achromatic (a white/grey fill with no iris colour) — the eyes render washed out (the card's picture likely used a coloured iris; pick another in the maker or restore a coloured mod)");
+                scene.warn(partId, what + ": iris texture '" + texName + "' from " + where + " is achromatic (a white/grey fill with no iris colour) â€” the eyes render washed out (the card's picture likely used a coloured iris; pick another in the maker or restore a coloured mod)");
             }
         };
         if (!fi.ok()) {
@@ -2957,7 +2957,7 @@ Scene Assemble(const card::Card& card, resolve::Resolver& resolver, const Assemb
                             auto addOverlay = [&](const char* texName, const char* colName, int category, int64_t id, const char* prop, const char* key, const char* what, Vec4 col) {
                                 return addOverlayTexture(texName, colName, rowTextureFor("body", category, id, prop, key, what), col);
                             };
-                            // The automatic pink nipple is the Clochette mt_nipple03 bump (the nashi "Clochette Nipple" mod — the one the Matou Sakura
+                            // The automatic pink nipple is the Clochette mt_nipple03 bump (the nashi "Clochette Nipple" mod â€” the one the Matou Sakura
                             // card renders; soft and natural-looking), independent of the card's own NipTex choice. Without that mod installed,
                             // fall back to the card's own NipTex row so the export still looks as the card author intended.
                             const bool automaticPink = opt.nippleColour.w > 0.0f;
@@ -3831,7 +3831,7 @@ Scene Assemble(const card::Card& card, resolve::Resolver& resolver, const Assemb
             resolveMask("OverBraMaskAB", "OverBraMask", braMasks);
             // The same kind of column, in both KK and KKS list tables, that an outer top sub-part uses to cut away the
             // inner garment it covers (sleeves, torso). It is resolved exactly like the body/bra masks and applied in
-            // the inner garment's own UV space below — never as a whole-part hide.
+            // the inner garment's own UV space below â€” never as a whole-part hide.
             resolveMask("OverInnerMaskAB", "OverInnerMask", innerMasks);
         }
 
@@ -4583,7 +4583,7 @@ Scene Assemble(const card::Card& card, resolve::Resolver& resolver, const Assemb
                [](const SceneMesh& m) { return m.name.rfind("o_bra", 0) == 0; });   // only the bra itself; a body suit in the bra slot has other UVs
     // An outer top sub-part's OverInnerMask cuts away the part of the inner garment it covers (the sleeves of a shirt under a
     // jacket, for instance). The two are paired by the card's own subPartsId group, and the inner one is the sibling with a
-    // lower category — no slot numbers, item ids or outfit combinations are encoded here. The mask is sampled in the inner
+    // lower category â€” no slot numbers, item ids or outfit combinations are encoded here. The mask is sampled in the inner
     // garment's UV space and only its covered triangles move to a hidden under piece, so the collar and hem stay and the
     // triangles come back with the nude switch. This is the same regional mechanism as the body and bra masks.
     for (const auto& mk : innerMasks) {
@@ -4595,7 +4595,7 @@ Scene Assemble(const card::Card& card, resolve::Resolver& resolver, const Assemb
                    [&coverCopy](const ScenePart& p) { return IsInnerGarmentOf(coverCopy, p); }, std::vector<MaskSource>{mk});
     }
     // Body suppression fallback: when NO body mask could be resolved for this outfit (missing texture, its mask asset is a prefab shadowing the name,
-    // or no mask declared), conceal the body triangles that opaque clothing covers anyway (ray-occluded — never the open slits).
+    // or no mask declared), conceal the body triangles that opaque clothing covers anyway (ray-occluded â€” never the open slits).
     // A resolved mask still drives everything above; this runs only for outfits whose mask is unavailable or invalid.
     // KokanHide=1 bottoms always hide the crotch, same as the game.
     if (!std::getenv("CARDBRIDGE_NO_BODY_SUPPRESSION")) {
@@ -4951,6 +4951,100 @@ Scene Assemble(const card::Card& card, resolve::Resolver& resolver, const Assemb
         for (auto& tb : mat.texProps) if (tb.name == "_MainTex") tb.texture = ni;
         scene.warn("head", "eyeline '" + mat.name + "' samples an empty half of its texture; using its V-flipped copy");
     }
+    // The last resort for a mod eyeline mesh whose narrow UV strip lands on the tip of the lash: if most of
+    // the strip samples transparent texels, remap the strip's UV bounds onto the texture's opaque lash bounds.
+    // This is still the card's own lash, just fitted to the mesh that the head mod supplied; without it only a
+    // corner tick shows (the Nino head). A mesh whose strip already samples the lash is left untouched.
+    for (size_t mi = 0; mi < scene.materials.size(); ++mi) {
+        auto& mat = scene.materials[mi];
+        if (mat.shader.find("toon_eyew") == std::string::npos) continue;
+        if (mat.texture < 0 || static_cast<size_t>(mat.texture) >= scene.textures.size()) continue;
+        const auto& tex = scene.textures[static_cast<size_t>(mat.texture)];
+        if (tex.width <= 0 || tex.height <= 0 || tex.rgba.size() < static_cast<size_t>(tex.width) * tex.height * 4) continue;
+        int bx0 = tex.width, bx1 = -1, by0 = tex.height, by1 = -1;
+        for (int y = 0; y < tex.height; ++y)
+            for (int x = 0; x < tex.width; ++x)
+                if (tex.rgba[(static_cast<size_t>(y) * tex.width + x) * 4 + 3] >= 128) {
+                    bx0 = std::min(bx0, x); bx1 = std::max(bx1, x);
+                    by0 = std::min(by0, y); by1 = std::max(by1, y);
+                }
+        if (bx1 < bx0 || by1 < by0) continue;
+        for (auto& mesh : scene.meshes) {
+            bool usesMat = false;
+            for (const auto& sub : mesh.submeshes) if (sub.material == static_cast<int>(mi)) usesMat = true;
+            if (!usesMat || mesh.name.find("eyeline") == std::string::npos || mesh.vertices.empty()) continue;
+            float u0 = 1e9f, u1 = -1e9f, v0 = 1e9f, v1 = -1e9f;
+            int opaque = 0;
+            for (const auto& vert : mesh.vertices) {
+                u0 = std::min(u0, vert.uv.x); u1 = std::max(u1, vert.uv.x);
+                v0 = std::min(v0, vert.uv.y); v1 = std::max(v1, vert.uv.y);
+                const int x = std::min(tex.width - 1, static_cast<int>((vert.uv.x - std::floor(vert.uv.x)) * tex.width));
+                const int y = std::min(tex.height - 1, static_cast<int>((1.0f - (vert.uv.y - std::floor(vert.uv.y))) * tex.height));
+                if (tex.rgba[(static_cast<size_t>(y) * tex.width + x) * 4 + 3] >= 128) ++opaque;
+            }
+            if (opaque * 5 >= static_cast<int>(mesh.vertices.size())) continue;   // the strip already finds the lash
+            if (u1 - u0 < 1e-5f || v1 - v0 < 1e-5f) continue;
+            const float tu0 = static_cast<float>(bx0) / tex.width, tu1 = static_cast<float>(bx1 + 1) / tex.width;
+            const float tv0 = 1.0f - static_cast<float>(by1 + 1) / tex.height, tv1 = 1.0f - static_cast<float>(by0) / tex.height;
+            for (auto& vert : mesh.vertices) {
+                const float fu = (vert.uv.x - u0) / (u1 - u0), fv = (vert.uv.y - v0) / (v1 - v0);
+                vert.uv = {tu0 + fu * (tu1 - tu0), tv0 + fv * (tv1 - tv0)};
+            }
+            scene.warn("head", "eyeline mesh '" + mesh.name + "' only sampled the tip of its lash; remapped its UVs onto the authored lash");
+        }
+    }
+    // A dark authored lash on a thin eyeline strip reads grey: the strip samples the anti-aliased edge of the
+    // stroke, and the skin shows through the low-alpha texels. Solidify that lash to opaque black and grow it
+    // by one texel, so the top line reads as the card's ink. White lash masks (the card paints them with its
+    // own eyebrow/eyeline colour) are left alone.
+    for (size_t mi = 0; mi < scene.materials.size(); ++mi) {
+        auto& mat = scene.materials[mi];
+        if (mat.shader.find("toon_eyew") == std::string::npos) continue;
+        if (mat.texture < 0 || static_cast<size_t>(mat.texture) >= scene.textures.size()) continue;
+        bool usedByEyeline = false;
+        for (const auto& mesh : scene.meshes) {
+            if (mesh.name.find("eyeline") == std::string::npos) continue;
+            for (const auto& sub : mesh.submeshes) if (sub.material == static_cast<int>(mi)) usedByEyeline = true;
+        }
+        if (!usedByEyeline) continue;
+        const auto& tex = scene.textures[static_cast<size_t>(mat.texture)];
+        if (tex.width <= 0 || tex.height <= 0 || tex.rgba.size() < static_cast<size_t>(tex.width) * tex.height * 4) continue;
+        size_t opaque = 0;
+        unsigned long long rgb = 0;
+        for (size_t i = 0; i < tex.rgba.size(); i += 4)
+            if (tex.rgba[i + 3] >= 128) { rgb += tex.rgba[i] + tex.rgba[i + 1] + tex.rgba[i + 2]; ++opaque; }
+        if (opaque == 0 || rgb / opaque >= 600) continue;   // a white mask, not an authored dark lash
+        const int W = tex.width, H = tex.height;
+        std::vector<uint8_t> mask(static_cast<size_t>(W) * H, 0);
+        for (int y = 0; y < H; ++y)
+            for (int x = 0; x < W; ++x)
+                mask[static_cast<size_t>(y) * W + x] = tex.rgba[(static_cast<size_t>(y) * W + x) * 4 + 3] >= 96 ? 1 : 0;
+        std::vector<uint8_t> grown = mask;
+        for (int y = 0; y < H; ++y)
+            for (int x = 0; x < W; ++x) {
+                if (mask[static_cast<size_t>(y) * W + x]) continue;
+                bool nearby = false;
+                for (int dy = -1; dy <= 1 && !nearby; ++dy)
+                    for (int dx = -1; dx <= 1 && !nearby; ++dx) {
+                        const int nx = x + dx, ny = y + dy;
+                        if (nx >= 0 && ny >= 0 && nx < W && ny < H && mask[static_cast<size_t>(ny) * W + nx]) nearby = true;
+                    }
+                if (nearby) grown[static_cast<size_t>(y) * W + x] = 1;
+            }
+        assemble::SceneTexture copy = tex;
+        copy.name += "_ink";
+        for (int y = 0; y < H; ++y)
+            for (int x = 0; x < W; ++x) {
+                uint8_t* p = &copy.rgba[(static_cast<size_t>(y) * W + x) * 4];
+                if (grown[static_cast<size_t>(y) * W + x]) { p[0] = p[1] = p[2] = 0; p[3] = 255; }
+                else p[3] = 0;
+            }
+        scene.textures.push_back(std::move(copy));
+        const int ni = static_cast<int>(scene.textures.size()) - 1;
+        mat.texture = ni;
+        for (auto& tb : mat.texProps) if (tb.name == "_MainTex") tb.texture = ni;
+        scene.warn("head", "eyeline '" + mat.name + "' solidified to opaque black for the viewer and PMX");
+    }
     {
         cbtime::Scope _("nipple tint + skin shade + ao");
         exporter::ApplyNippleTint(scene, opt.nippleColour);
@@ -4971,7 +5065,7 @@ Scene Assemble(const card::Card& card, resolve::Resolver& resolver, const Assemb
         for (const auto& part : scene.parts) for (int mi : part.meshes) {
             const auto& mesh = scene.meshes[static_cast<size_t>(mi)];
             for (const auto& sub : mesh.submeshes) if (scene.materials[static_cast<size_t>(sub.material)].name.find("cf_m_body") != std::string::npos) {
-                // the forwardmost, highest chest vertices (the breast eyelids...) approximate: scan for x near 0, y high
+                // the forwardmost, highest chest vertices (the breast eyelids...) approximate: scan for x nearby 0, y high
                 float best = 1e30f; size_t tip = 0;
                 for (size_t i = 0; i < mesh.vertices.size(); ++i) {
                     const auto& v = mesh.vertices[i];
@@ -4980,7 +5074,7 @@ Scene Assemble(const card::Card& card, resolve::Resolver& resolver, const Assemb
                 }
                 const auto& v = mesh.vertices[tip];
                 std::fprintf(stderr, "body tip v%zu pos=(%.2f %.2f %.2f) uv0=(%.3f %.3f) uv1=(%.3f %.3f) uv2=(%.3f %.3f) uv3=(%.3f %.3f) nverts=%zu\n", tip, v.pos.x, v.pos.y, v.pos.z, v.uv.x, v.uv.y, v.uv1.x, v.uv1.y, v.uv2.x, v.uv2.y, v.uv3.x, v.uv3.y, mesh.vertices.size());
-                // count vertices whose uv1 != (0,0) near the chest (y=1.1..1.3)
+                // count vertices whose uv1 != (0,0) nearby the chest (y=1.1..1.3)
                 long long nn = 0;
                 for (const auto& w : mesh.vertices)
                     if (std::fabs(w.uv1.x) > 0.01f || std::fabs(w.uv1.y) > 0.01f) { if (w.pos.y > 1.0f) ++nn; }
@@ -5011,7 +5105,7 @@ Scene Assemble(const card::Card& card, resolve::Resolver& resolver, const Assemb
     if (opt.settleHeels) settleHeels(scene);
     {   // proportion diagnostics: informational findings about this card's sliders and ABMX table ([proportions] in the issues panel)
         for (const auto& f : AnalyzeCard(card))
-            scene.warn("proportions", f.property + " — " + f.reason + (f.safety >= kSafetyManual ? " (manual review)" : "; suggested: " + f.suggestion));
+            scene.warn("proportions", f.property + " â€” " + f.reason + (f.safety >= kSafetyManual ? " (manual review)" : "; suggested: " + f.suggestion));
         if (!opt.proportionLayer.empty() && opt.proportionLayer.enabled)
             scene.warn("proportions", "proportion corrections are active (" + std::to_string(opt.proportionLayer.ops.size()) + " op(s)); faithful export = reset them (Proportions tab)");
     }
@@ -5139,3 +5233,6 @@ bool Reshape(Scene& scene, const card::Card& card, resolve::Resolver& resolver, 
 }
 
 } // namespace cardbridge::assemble
+
+
+

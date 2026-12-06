@@ -2,13 +2,19 @@
 
 All notable changes to CardBridge are documented here, following [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). CardBridge did not keep a changelog before 0.3.0; entries for earlier releases were reconstructed from the git history and the release notes that shipped with those releases, and are not expanded beyond what those show.
 
+## [0.18.11] - 2026-12-06
+
+### Fixed
+
+- **Restoring a mod eyeline's lash no longer flips the eyebrow into a sad shape.** The 0.18.9 V-flip repair matched the shared `cf_m_mayuge_*` material name on both the lash and the brow, so the Nino brow was mirrored into a worried expression. Only the `cf_O_eyeline` renderer is processed now; the brow is left exactly as authored. A mesh whose narrow UV strip still samples only the tip of the lash has its strip's bounds fitted onto the texture's opaque lash bounds, so the upper lash shows instead of a corner tick. A dark authored lash on that thin strip is solidified to opaque black and grown by one texel, so it reads as the card's black ink rather than a grey anti-aliased edge; the card's white lash masks are left alone (the game paints those with the card's own eyeline colour).
+
 ## [0.18.9] - 2026-12-06
 
 ### Fixed
 
 - **Face ink is unlit in the MMD / as-exported view, so the eye white stays white and the lash keeps its authored colour.** MikuMikuDance multiplies a material diffuse by its 154/255 light and adds the material ambient: a white sclera rendered grey, and the eye line's ambient wash turned a black lash grey. Face ink (eye white, iris, lash, brow, nose) now gets a flat white toon ramp, no shadow tint and ambient 0, with the diffuse carrying the 255/154 compensation; the PMX material and the viewer's MMD path agree.
 - **Thin face paint is drawn as a decal over the face.** A mod head can place the eyeline strip a fraction of a millimetre behind the eye white (or under the closed-lid skin), and single-sided culling removed the lash entirely. Eyeline/brow/nose materials are now double-sided blended decals drawn after the opaque face, with mip level 0, so the lash stays visible.
-- **A mod head's eyeline mesh with a flipped V axis finds its lash again.** When the eyeline UVs sample only the transparent half of the texture while the vertically mirrored UVs contain the authored stroke, that material gets a V-flipped copy of its texture (the PMX UVs are unchanged), which restores the missing Nino eyelashes in the viewer and the PMX.
+- **A mod head's eyeline mesh with a flipped V axis finds its lash again.** When the eyeline UVs sample only the transparent half of the texture while the vertically mirrored UVs contain the authored stroke, that material gets a V-flipped copy of its texture (the PMX UVs are unchanged). If the mesh's UV strip still lands on only the tip of the lash, the strip's UV bounds are fitted onto the texture's opaque lash bounds, so the upper lash renders instead of a corner tick. The eyebrow is deliberately excluded from both operations — flipping it turned the neutral Nino brow into a sad one — and a mesh that already samples the lash is untouched.
 - **A modded hair shader that bakes empty no longer hides the hair.** Cards using `xukmi/HairFrontPlus` (or another modded hair shader) on accessory hair could lose the whole twin-tail/fringe: the UV-flat bake discarded every fragment, the material was marked "draws nothing" and hidden in the viewer and the PMX. Hair-like materials (name, shader or texture says hair) now keep their authored texture and draw through the plain path, so the pink twin-tails and the rest of the hair appear; a crest that genuinely paints nothing is still hidden.
 
 ## [0.18.8] - 2026-12-06
