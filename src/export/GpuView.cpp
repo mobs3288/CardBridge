@@ -1903,7 +1903,8 @@ bool GpuView::RenderImpl(const ViewCamera& cam, int W, int H, const std::vector<
                     // mask; keep it in the opaque (depth-writing, alpha-tested) pass here too so it occludes the body and the
                     // under-layers instead of blending over them (the see-through skirt / visible underpants). Only genuinely
                     // translucent / alpha-shader materials stay in the blended pass.
-                    const bool plainTransparent = look ? (look->diffuse.w < 0.999f && !assemble::IsOpaqueShaded(mat)) : (mat.alpha || mat.translucent);
+                    const bool plainFaceDecal = detail::IsFaceInkDecal(mat);
+                    const bool plainTransparent = look ? ((look->diffuse.w < 0.999f || plainFaceDecal) && !assemble::IsOpaqueShaded(mat)) : (mat.alpha || mat.translucent || plainFaceDecal);
                     const int bucket = I.plain ? (plainTransparent ? 1 : 0)
                                        : (mat.translucent || (mat.alpha && detail::RenderQueueOf(scene, mat) >= 2500)) ? 1
                                        : (mat.alpha ? 2 : (detail::IsOverlayMaterial(scene, mat) ? 1 : 0));
@@ -1935,7 +1936,6 @@ bool GpuView::RenderImpl(const ViewCamera& cam, int W, int H, const std::vector<
                     // mnpb's procedural shader evaluates to black in our renderer; its diffuse colour is
                     // the authored look, so it takes the plain path in both the Lit and MMD views.
                     const bool constantColour = mat.texture < 0 && assemble::IsConstantColourShader(mat.shader);
-                    const bool plainFaceDecal = detail::IsFaceInkDecal(mat);   // eyeline/brow/nose paint: the textured fallback is the authored ink
                     const GpuShader* sh = (!I.plain && !plainFaceDecal && !mat.shaderClipsAlpha && !constantColour && mat.shaderIndex >= 0 &&
                                            static_cast<size_t>(mat.shaderIndex) < I.shaders.size()) ? &I.shaders[static_cast<size_t>(mat.shaderIndex)] : nullptr;
                     const bool twoSided = I.plain && static_cast<size_t>(gs.material) < I.looks.size() ? (I.looks[static_cast<size_t>(gs.material)].drawFlags & 0x01) != 0 : mat.doubleSided;
@@ -2232,5 +2232,6 @@ bool GpuView::RenderImpl(const ViewCamera& cam, int W, int H, const std::vector<
 }
 
 } // namespace cardbridge::exporter
+
 
 

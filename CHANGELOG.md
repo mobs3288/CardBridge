@@ -2,6 +2,12 @@
 
 All notable changes to CardBridge are documented here, following [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). CardBridge did not keep a changelog before 0.3.0; entries for earlier releases were reconstructed from the git history and the release notes that shipped with those releases, and are not expanded beyond what those show.
 
+## [0.18.13] - 2026-12-06
+
+### Fixed
+
+- **The as-exported / MMD view draws the face-ink decals in the blended overlay pass.** The eyeline, brow and nose decals have an opaque-looking `MmdLook` diffuse (alpha 1.0), so the plain viewer bucketed them as opaque and the depth test hid the thin lash behind the eye white. They now take the same blended, no-depth decal pass as the Lit view, so the viewer matches the export preview. The same faces in the Lit path use the textured fallback instead of the game shader (0.18.12), and both now show the authored lash.
+
 ## [0.18.12] - 2026-12-06
 
 ### Fixed
