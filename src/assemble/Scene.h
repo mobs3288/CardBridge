@@ -525,12 +525,23 @@ inline bool OverrideAlphaBlends(const Scene& scene, int shaderIndex, int renderQ
     return !sh.zWrite && q >= 2450;
 }
 
+// The face paints: eye whites, irises, lashes, brows and the nose line. The game draws them unlit and as decals.
+inline bool IsFaceInkShader(const std::string& shaderName) {
+    return shaderName.find("toon_eyew") != std::string::npos ||
+           shaderName.find("toon_eye") != std::string::npos ||
+           shaderName.find("toon_nose") != std::string::npos;
+}
+
 // Computes whether every triangle of a material's mesh lands in texels the game's alpha-test shader
 // discards. Create-job clothing atlases pack several garments into one image: a garment whose UVs sit in
 // a transparent cell is invisible in the game (the shader clips it), but an "opaque"-named shader made
 // the exporters draw the cell's black RGB and solidify its alpha, producing black cuffs and sleeves.
 // Four barycentric samples per triangle keep a single unlucky UV from deciding the whole material.
+// A face paint is sparse ink on a mostly transparent atlas: its pre-repair eyeline UV strip can land
+// entirely in transparent padding while the face-ink pass later fits it onto the lash. That verdict
+// would remove the whole lash from the viewers, so face ink is never classified as fully cut.
 inline bool ComputeFullyCutByTextureAlpha(const Scene& scene, const SceneMaterial& mat) {
+    if (IsFaceInkShader(mat.shader)) return false;
     if (mat.texture < 0 || static_cast<size_t>(mat.texture) >= scene.textures.size()) return false;
     if (mat.translucent || scene.materials.empty() || &mat < &scene.materials.front() || &mat > &scene.materials.back()) return false;
     const auto& t = scene.textures[static_cast<size_t>(mat.texture)];

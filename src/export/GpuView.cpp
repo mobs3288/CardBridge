@@ -1909,8 +1909,10 @@ bool GpuView::RenderImpl(const ViewCamera& cam, int W, int H, const std::vector<
                                        : (mat.translucent || (mat.alpha && detail::RenderQueueOf(scene, mat) >= 2500)) ? 1
                                        : (mat.alpha ? 2 : (detail::IsOverlayMaterial(scene, mat) ? 1 : 0));
                     if (bucket != pass) continue;
-                    GPUDBG("draw pass=%d part=%s mesh=%d material=%d shader='%s' shaderIndex=%d tex=%d tris=%u\n",
-                           pass, scene.parts[pi].id.c_str(), mi, gs.material, mat.shader.c_str(),
+                    GPUDBG("draw pass=%d part=%s mesh=%d '%s' material=%d '%s' shader='%s' shaderIndex=%d tex=%d tris=%u\n",
+                           pass, scene.parts[pi].id.c_str(), mi,
+                           static_cast<size_t>(mi) < scene.meshes.size() ? scene.meshes[static_cast<size_t>(mi)].name.c_str() : "?",
+                           gs.material, mat.name.c_str(), mat.shader.c_str(),
                            mat.shaderIndex, mat.texture, gs.count);
                     // The game's forward pass writes depth for materials whose shader says ZWrite On (Shader Forge/main_alpha):
                     // layered garments then resolve by depth, not draw order. ZWrite-off compositing keeps the tint state.

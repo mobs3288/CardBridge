@@ -2051,6 +2051,16 @@ void unitTests() {
         ScenePart part; part.id = "outfit0.gloves"; part.group = "Outfit"; part.meshes = {0}; s.parts.push_back(part);
         s.materials[0].fullyCutByAlpha = ComputeFullyCutByTextureAlpha(s, s.materials[0]);
         CHECK(s.materials[0].fullyCutByAlpha);
+        // A face paint is never wholly cut, even when its pre-repair lash strip lands in transparent
+        // padding: the face-ink pass fits that strip onto the authored lash later, and the viewers must
+        // draw it. Failing this check removes the whole eyeline/brow/nose from the viewer.
+        CHECK(IsFaceInkShader("Shader Forge/toon_eyew_lod0"));
+        CHECK(IsFaceInkShader("Shader Forge/toon_eye_lod0"));
+        CHECK(IsFaceInkShader("Shader Forge/toon_nose"));
+        CHECK(!IsFaceInkShader("Koikano/main_clothes_opaque"));
+        s.materials[0].shader = "Shader Forge/toon_eyew_lod0";
+        CHECK(!ComputeFullyCutByTextureAlpha(s, s.materials[0]));
+        s.materials[0].shader = "Koikano/main_clothes_opaque";
         CHECK(!IgnoresTextureAlpha(s, s.materials[0]));   // the "opaque" shader name must not override an all-cut mesh
         CHECK(exporter::MmdMaterialLook(s, s.materials[0]).diffuse.w < 0.999f);   // MMD blends it away
         // A mesh straddling the two cells is a real cutout, not a fully clipped garment: it must not be

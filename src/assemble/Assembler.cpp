@@ -1,4 +1,4 @@
-﻿#include "assemble/Assembler.h"
+#include "assemble/Assembler.h"
 #include "assemble/FaceFeatures.h"
 #include "assemble/AutoCloth.h"
 #include "assemble/BodySuppression.h"
@@ -4870,10 +4870,7 @@ Scene Assemble(const card::Card& card, resolve::Resolver& resolver, const Assemb
     // lash grey. A flat white toon ramp and no shadow tint keep the authored pixels, and a neutral coverage
     // mask is painted by the material's _Color at run time (the card's black brow colour here).
     for (auto& mat : scene.materials) {
-        const bool faceInk = mat.shader.find("toon_eyew") != std::string::npos ||
-                             mat.shader.find("toon_eye") != std::string::npos ||
-                             mat.shader.find("toon_nose") != std::string::npos;
-        if (!faceInk) continue;
+        if (!IsFaceInkShader(mat.shader)) continue;
         mat.toon.assign(assemble::kToonRows, Vec3{1, 1, 1});
         mat.shadow = {1, 1, 1};
         // Face ink is a thin decal: a mod head can wind the lash strip so the top edge faces away
@@ -5233,6 +5230,3 @@ bool Reshape(Scene& scene, const card::Card& card, resolve::Resolver& resolver, 
 }
 
 } // namespace cardbridge::assemble
-
-
-

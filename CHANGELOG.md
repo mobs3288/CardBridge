@@ -2,6 +2,12 @@
 
 All notable changes to CardBridge are documented here, following [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). CardBridge did not keep a changelog before 0.3.0; entries for earlier releases were reconstructed from the git history and the release notes that shipped with those releases, and are not expanded beyond what those show.
 
+## [0.18.14] - 2026-12-06
+
+### Fixed
+
+- **The viewer no longer loses a mod head's eyeline to the garment cutout verdict.** `cf_O_eyeline` on the Nino card was marked "fully cut by texture alpha" from its pre-repair UV strip, which lands in the transparent half of the lash atlas. The PMX export wrote the lash anyway, but the viewer skips every fully-cut material, so the upper lash appeared only in the export. Face-ink shaders (eye whites, irises, lashes, brows, nose) are now exempt from that verdict, so the authored lash, brow and nose line draw in both the Lit and as-exported views. The GPU debug log also names the mesh and material it draws.
+
 ## [0.18.13] - 2026-12-06
 
 ### Fixed

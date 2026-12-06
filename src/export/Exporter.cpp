@@ -283,10 +283,7 @@ MmdLook MmdMaterialLook(const assemble::Scene& scene, const assemble::SceneMater
     // (ink is unlit). The diffuse is boosted by 255/154 because MMD multiplies it by its 154/255 light;
     // without the boost a white sclera renders grey and an untextured black lash gains an ambient grey
     // (the author's texels, not a flat grey approximation).
-    const bool faceInk = mat.shader.find("toon_eyew") != std::string::npos ||
-                         mat.shader.find("toon_eye") != std::string::npos ||
-                         mat.shader.find("toon_nose") != std::string::npos;
-    if (faceInk) {
+    if (assemble::IsFaceInkShader(mat.shader)) {
         float r = look.diffuse.x, g = look.diffuse.y, b = look.diffuse.z;
         if (mat.texture >= 0 && static_cast<size_t>(mat.texture) < scene.textures.size() &&
             assemble::TextureIsWhiteMask(scene.textures[static_cast<size_t>(mat.texture)])) {
