@@ -2,6 +2,12 @@
 
 All notable changes to CardBridge are documented here, following [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). CardBridge did not keep a changelog before 0.3.0; entries for earlier releases were reconstructed from the git history and the release notes that shipped with those releases, and are not expanded beyond what those show.
 
+## [0.18.12] - 2026-12-06
+
+### Fixed
+
+- **The viewer's Lit mode draws the eyeline, brow and nose decals through the textured fallback.** A mod head's eyeline could vanish in the viewer's game-shader path while the preview and PMX still showed the thin lash. Face-ink decals now use the authored texture, the white toon and the no-depth decal pass in the viewer too, matching the export preview.
+
 ## [0.18.11] - 2026-12-06
 
 ### Fixed
