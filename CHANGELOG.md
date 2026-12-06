@@ -2,6 +2,12 @@
 
 All notable changes to CardBridge are documented here, following [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). CardBridge did not keep a changelog before 0.3.0; entries for earlier releases were reconstructed from the git history and the release notes that shipped with those releases, and are not expanded beyond what those show.
 
+## [0.18.9] - 2026-12-06
+
+### Fixed
+
+- **A modded hair shader that bakes empty no longer hides the hair.** Cards using `xukmi/HairFrontPlus` (or another modded hair shader) on accessory hair could lose the whole twin-tail/fringe: the UV-flat bake discarded every fragment, the material was marked "draws nothing" and hidden in the viewer and the PMX. Hair-like materials (name, shader or texture says hair) now keep their authored texture and draw through the plain path, so the pink twin-tails and the rest of the hair appear; a crest that genuinely paints nothing is still hidden.
+
 ## [0.18.8] - 2026-12-06
 
 ### Fixed

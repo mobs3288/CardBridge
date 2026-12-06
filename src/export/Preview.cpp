@@ -1798,6 +1798,26 @@ void BakeShaderTextures(assemble::Scene& scene, int maxSize, bool lit, std::stri
             // a transparent overlay is correct for a decal, so exempt this shader family.
             const bool faceDecal = detail::IsNoseDecal(mat);
             if (!faceDecal && solid < 16) {
+                // A modded hair shader (xukmi/HairFrontPlus and friends) can discard every fragment in the
+                // UV-flat bake while the game draws the authored hair texture. Hiding the material here made
+                // whole twin-tails and fringes disappear from both the viewer and the PMX. Keep the authored
+                // texture and draw the material through the plain path; a crest that genuinely paints nothing
+                // still gets hidden below.
+                auto lower = [](std::string s) {
+                    for (char& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+                    return s;
+                };
+                const bool hairLike = lower(mat.name).find("hair") != std::string::npos ||
+                                      lower(mat.shader).find("hair") != std::string::npos ||
+                                      (mat.texture >= 0 && static_cast<size_t>(mat.texture) < scene.textures.size() &&
+                                       lower(scene.textures[static_cast<size_t>(mat.texture)].name).find("hair") != std::string::npos);
+                if (hairLike) {
+                    scene.warn("", "material '" + mat.name + "' baked empty through its modded hair shader; keeping its authored texture");
+                    mat.shaderIndex = -1;   // the modded shader draws nothing here; the plain texture path draws the hair
+                    mat.bakedLit = false;
+                    ++skipEmptyBake;
+                    continue;
+                }
                 // The game's shader discards every fragment here (a crest drawn with a black fallback texture and no binding of its own):
                 // the game shows nothing for it, so we skip it in the views and in the export too - drawing a flat white plate is wrong.
                 scene.materials[mi].hidden = true;
