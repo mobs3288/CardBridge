@@ -164,6 +164,11 @@ MaterialEdits LoadMaterialEdits(const Value& extended, int coordinate) {
     Value textures = inner(payload, "TextureDictionary");
     for (const auto& kv : textures.asMap())
         if (kv.first.isInt() && kv.second.isBin()) me.encoded[static_cast<int>(kv.first.asInt())] = kv.second.asBin();
+    // "Local" storage: the dictionary holds only a hash; the image lives in the plugin's UserData folder.
+    // Keep the hash so a missing texture can be reported for what it is instead of as a decode failure.
+    Value localTextures = inner(payload, "LOCAL_TextureDictionary");
+    for (const auto& kv : localTextures.asMap())
+        if (kv.first.isInt() && kv.second.isStr()) me.localTex[static_cast<int>(kv.first.asInt())] = kv.second.asStr();
 
     Value list = inner(payload, "MaterialTexturePropertyList");
     // Every texture property the card changes (main texture, normal map, line mask, ramp ...), with its tiling.

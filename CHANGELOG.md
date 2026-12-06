@@ -2,6 +2,14 @@
 
 All notable changes to CardBridge are documented here, following [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). CardBridge did not keep a changelog before 0.3.0; entries for earlier releases were reconstructed from the git history and the release notes that shipped with those releases, and are not expanded beyond what those show.
 
+## [0.18.8] - 2026-12-06
+
+### Fixed
+
+- **A grey face-ink mask keeps the card's ink colour.** Some cards embed an eyebrow mask that is a 219-grey coverage shape rather than pure white; the white-mask test rejected it, so the PMX, the CPU preview and the viewer's Lit fallback multiplied the mask by a white diffuse and drew pale lavender brows instead of the card's black ones. An uncoloured mask (including the grey anti-aliased strokes) is now recognised, and the material's `_Color` is carried into the scene diffuse as well as the PMX (a genuinely coloured ink texture is left alone). Regression test added.
+- **A missing MaterialEditor shader override on a hair material no longer strips the hair colour.** Cards that switch an accessory hair material to `Shader Forge/main_item_studio_alpha` (from a newer AI Shaders than the one installed) fell back to the generic item shader; that shader samples a white default because hair accessories have no `MainTex`, so the card's brown `_Color` was ignored and the hair turned white. When the requested shader is missing, a hair material now keeps its own hair shader (`_ColorMask` + `_Color`) instead of taking the clothing/item twin.
+- **MaterialEditor textures stored outside the card are reported for what they are.** A card saved with MaterialEditor's local texture storage carries only texture hashes (`LOCAL_TextureDictionary`), no pixels; the conversion logged "stored in the card could not be decoded", which read like a corrupt PNG. The warning now names the local texture hash and says the image lives in the author's `UserData/MaterialEditor` folder, so the fallback textures (a white coat, a prefab's inner colour) are expected until that file is supplied. The card is incomplete, not the decoder.
+
 ## [0.18.7] - 2026-12-06
 
 ### Fixed

@@ -701,7 +701,13 @@ struct Builder {
             // sRGB authoring images (they carry sRGB/gAMA/iCCP chunks, as does any JPEG), and treating them as linear lifts
             // every dark tone. Only a file with no colour-space chunk stays on the old linear default.
             scene.textures[static_cast<size_t>(result)].srgb = forceSrgb >= 0 ? forceSrgb > 0 : img.srgb;
-        } else scene.warn(partId, "MaterialEditor texture " + std::to_string(texId) + " stored in the card could not be decoded");
+        } else if (edits) {
+            const auto local = edits->localTex.find(texId);
+            if (local != edits->localTex.end())
+                scene.warn(partId, "MaterialEditor texture " + std::to_string(texId) + " is not embedded in the card: it is a local texture (" + local->second + ") in the author's UserData/MaterialEditor folder, so the game cannot show it either without that file");
+            else
+                scene.warn(partId, "MaterialEditor texture " + std::to_string(texId) + " stored in the card could not be decoded");
+        }
         meTextures[slot] = result;
         return result;
     }
@@ -1180,10 +1186,17 @@ struct Builder {
                     // The KK fallbacks name Shader Forge shaders that do not
                     // exist in a KKS library; pick the Koikano twin when the
                     // material came from a KKS bundle.
+                    // A hair material's own shader draws its colour from _ColorMask/_Color (studio hair
+                    // accessories have no MainTex at all). Substituting the generic item/alpha shader
+                    // for a missing override would sample a white default and turn the hair white;
+                    // keep the hair shader instead.
+                    const bool originalIsHair = contains(sm.shader, "hair") || (m && contains(m->shaderName, "hair"));
                     const bool kksShader = sm.shader.rfind("Koikano/", 0) == 0 || (m && contains(m->shaderName, "Koikano/"));
-                    if (contains(e->property, "alpha")) fallback = kksShader ? "Koikano/main_clothes_alpha" : "Shader Forge/main_alpha";
-                    else if (contains(e->property, "item")) fallback = kksShader ? "Koikano/main_clothes_item" : "Shader Forge/main_item";
-                    if (!fallback.empty()) si = shaderByName(fallback);
+                    if (!originalIsHair) {
+                        if (contains(e->property, "alpha")) fallback = kksShader ? "Koikano/main_clothes_alpha" : "Shader Forge/main_alpha";
+                        else if (contains(e->property, "item")) fallback = kksShader ? "Koikano/main_clothes_item" : "Shader Forge/main_item";
+                        if (!fallback.empty()) si = shaderByName(fallback);
+                    }
                 }
                 if (si < 0) { scene.warn(partId, "MaterialEditor shader " + e->property + " for " + sm.name + " is not in the library: kept " + sm.shader); continue; }
                 // Changing a material's shader keeps the values of properties both shaders have; the new shader's own
@@ -4851,6 +4864,22 @@ Scene Assemble(const card::Card& card, resolve::Resolver& resolver, const Assemb
             break;
         }
         break;
+    }
+    // A face ink texture that is only a neutral coverage mask is painted by the material's _Color at run
+    // time (the card's brow colour here). The PMX writer moves that colour into the exported material;
+    // the Lit fallback and the CPU preview read SceneMaterial::diffuse instead, so carry the same colour
+    // on the scene material too. Coloured ink textures are left alone.
+    for (auto& mat : scene.materials) {
+        const bool faceInk = mat.shader.find("toon_eyew") != std::string::npos ||
+                             mat.shader.find("toon_eye") != std::string::npos ||
+                             mat.shader.find("toon_nose") != std::string::npos;
+        if (!faceInk || mat.texture < 0 || static_cast<size_t>(mat.texture) >= scene.textures.size()) continue;
+        if (!assemble::TextureIsWhiteMask(scene.textures[static_cast<size_t>(mat.texture)])) continue;
+        for (const auto& pr : mat.props)
+            if (pr.first == "_Color") {
+                mat.diffuse = {pr.second.x, pr.second.y, pr.second.z, mat.diffuse.w};
+                break;
+            }
     }
     {
         cbtime::Scope _("nipple tint + skin shade + ao");

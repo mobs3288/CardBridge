@@ -64,17 +64,21 @@ inline bool TextureIsFullyOpaque(const SceneTexture& t) {
     return true;
 }
 
-// True when the visible texels are a white coverage mask: MaterialEditor can replace a face ink
+// True when the visible texels are an uncoloured coverage mask: MaterialEditor can replace a face ink
 // material's _MainTex with an embedded image of this shape. The game paints the mask with the
 // material's _Color at run time; a PMX has no run-time _Color, so the exporter must move that
-// colour into the material instead of multiplying the white mask by a white diffuse.
+// colour into the material instead of multiplying the mask by a white diffuse. The mask is often
+// grey rather than pure white (its anti-aliased edges are darker, and some cards embed a 219-grey
+// brow mask), so neutrality matters more than brightness: a coloured stroke texture is left alone.
 inline bool TextureIsWhiteMask(const SceneTexture& t) {
     if (t.width <= 0 || t.height <= 0 || t.rgba.size() < static_cast<size_t>(t.width) * static_cast<size_t>(t.height) * 4) return false;
     bool visible = false;
     for (size_t i = 0; i < t.rgba.size(); i += 4) {
         if (t.rgba[i + 3] < 128) continue;
         visible = true;
-        if (t.rgba[i] < 250 || t.rgba[i + 1] < 250 || t.rgba[i + 2] < 250) return false;
+        const int r = t.rgba[i], g = t.rgba[i + 1], b = t.rgba[i + 2];
+        if (std::max({r, g, b}) - std::min({r, g, b}) > 12) return false;   // a coloured ink texture, not a mask
+        if (std::min({r, g, b}) < 160) return false;                       // already dark ink / an authored stroke
     }
     return visible;
 }

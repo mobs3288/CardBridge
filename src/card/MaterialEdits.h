@@ -47,7 +47,11 @@ struct MaterialEdits {
     std::vector<const Edit*> editsFor(const std::vector<Edit>& list, int coordinate, int objectType, int slot, const std::string& material) const;
 
     std::vector<MainTex> mainTex;
-    std::map<int, Bytes> encoded;    // TexID -> PNG/JPEG bytes as stored in the card
+    std::map<int, Bytes> encoded;          // TexID -> PNG/JPEG bytes as stored in the card
+    // TexID -> 16-hex-digit MaterialEditor texture hash. MaterialEditor's "local" storage mode keeps the
+    // image files in UserData/MaterialEditor instead of embedding them in the card; a card saved that way
+    // has no pixels to decode, and the game cannot show them either unless those files are installed.
+    std::map<int, std::string> localTex;
 
     // KoiSkinOverlayX (KKEx "KSOX"): painted layers over the skin, stored as images in the card, keyed by overlay type.
     // Seen in cards: 3 = body skin, 4 = face skin, 8 / 10 = the two eyes' iris paint (types follow KSOX's own numbering);

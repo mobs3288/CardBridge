@@ -1607,6 +1607,30 @@ void unitTests() {
         CHECK(!assemble::TextureIsFullyOpaque(s.textures[0]));
         CHECK(exporter::MmdMaterialLook(s, s.materials[0]).diffuse.w < 1.0f);
     });
+    test("a grey face-ink mask still carries the card's brow colour", [] {
+        using namespace assemble;
+        Scene s;
+        SceneTexture t; t.name = "brow-mask"; t.width = 4; t.height = 1;
+        // The card's embedded brow mask is a 219-grey coverage shape, not pure white: MaterialEditor's
+        // saved image, painted with _Color at run time. The PMX has no _Color, so the exporter must
+        // still recognise it as a mask and move the black brow colour into the material.
+        t.rgba = {219, 219, 219, 255, 221, 219, 220, 255, 0, 0, 0, 0, 0, 0, 0, 0};
+        s.textures.push_back(t);
+        SceneMaterial m; m.shader = "Shader Forge/toon_eyew_lod0"; m.texture = 0; m.diffuse = {1, 1, 1, 0.99f};
+        m.props.push_back({"_Color", Vec4{0, 0, 0, 1}});
+        s.materials.push_back(m);
+        CHECK(assemble::TextureIsWhiteMask(s.textures[0]));
+        const exporter::MmdLook look = exporter::MmdMaterialLook(s, s.materials[0]);
+        CHECK(look.diffuse.x == 0.0f && look.diffuse.y == 0.0f && look.diffuse.z == 0.0f);
+        CHECK(look.diffuse.w > 0.9f);
+        // A coloured stroke texture is authored ink, not a mask; it must keep its own pixels.
+        s.textures[0].rgba[0] = 180; s.textures[0].rgba[1] = 80; s.textures[0].rgba[2] = 60;
+        CHECK(!assemble::TextureIsWhiteMask(s.textures[0]));
+        // Pure-white masks keep working.
+        SceneTexture white = t;
+        white.rgba = {255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255};
+        CHECK(assemble::TextureIsWhiteMask(white));
+    });
     test("alpha-test tint is solidified for the viewer like the PMX, with its sheen preserved", [] {
         using namespace assemble;
         auto makeSock = [](bool withHoles) {
