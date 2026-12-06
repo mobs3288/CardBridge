@@ -1539,11 +1539,14 @@ void unitTests() {
         auto look = exporter::MmdMaterialLook(s, s.materials[0]);
         CHECK(look.diffuse.x < 1e-5f && look.diffuse.y < 1e-5f && look.diffuse.z < 1e-5f);
         CHECK(look.ambient.x < 1e-5f && look.ambient.y < 1e-5f && look.ambient.z < 1e-5f);
-        // An already tinted texture (the normal face path) must not be coloured a second time.
+        // An already tinted texture (the normal face path) must not be coloured a second time. Its diffuse
+        // carries the 255/154 boost that cancels MMD's light, and ambient stays black so an untextured
+        // black lash cannot gain a grey ambient wash.
         for (size_t i = 0; i < s.textures[0].rgba.size(); i += 4)
             if (s.textures[0].rgba[i + 3] >= 128) { s.textures[0].rgba[i] = 0; s.textures[0].rgba[i + 1] = 0; s.textures[0].rgba[i + 2] = 0; }
         look = exporter::MmdMaterialLook(s, s.materials[0]);
-        CHECK(look.diffuse.x > 0.999f && look.ambient.x > 0.999f);
+        CHECK(look.diffuse.x > 1.5f && look.diffuse.y > 1.5f && look.diffuse.z > 1.5f);
+        CHECK(look.ambient.x < 1e-5f && look.ambient.y < 1e-5f && look.ambient.z < 1e-5f);
     });
     test("MaterialEditor: an alpha-named shader override blends only when the shader it resolves writes no depth", [] {
         using namespace assemble;

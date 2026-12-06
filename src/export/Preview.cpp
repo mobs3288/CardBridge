@@ -113,6 +113,14 @@ bool IsNoseDecal(const assemble::SceneMaterial& mat) {
     return mat.shader.find("toon_nose") != std::string::npos;
 }
 
+// The lash and brow paints are decals too. A mod head can place the eyeline mesh a fraction of a millimetre
+// behind the eye white (the lash then vanishes under a normal depth test), and a closed lid moves the face
+// skin over it. The game draws these in its transparent queue over the face; mark them for the same pass.
+bool IsFaceInkDecal(const assemble::SceneMaterial& mat) {
+    return IsNoseDecal(mat) || mat.name.find("eyeline") != std::string::npos ||
+           mat.name.find("mayuge") != std::string::npos || mat.name.find("lash") != std::string::npos;
+}
+
 // The orthographic framing, shared by the renderers and the translucency brush (see Preview.h).
 bool ComputeViewFraming(const assemble::Scene& scene, const std::vector<char>* hiddenParts, float W, float H, const ViewCamera& cam, ViewFraming& out) {
     Pt mn{1e30f, 1e30f, 1e30f}, mx{-1e30f, -1e30f, -1e30f};
@@ -346,7 +354,7 @@ Bytes RenderPreviewPng(const assemble::Scene& scene, const PreviewOptions& opt) 
                     float scrArea = std::fabs(den) * 0.5f;
                     if (scrArea > 1e-6f && uvArea > scrArea)
                         lod = std::min(static_cast<int>(mp->w.size()) - 1, static_cast<int>(std::floor(0.5f * std::log2(uvArea / scrArea) + 0.5f)));
-                    if (blend && detail::IsNoseDecal(mat)) lod = 0;
+                    if (blend && detail::IsFaceInkDecal(mat)) lod = 0;
                     if (mat.cardSkin || mat.mainUvFromUv1) lod = 0;   // thin body-paint strokes must not be mip-averaged away   // keep thin authored strokes above the cutoff
                 }
                 for (int y = y0; y <= y1; ++y)
@@ -359,7 +367,7 @@ Bytes RenderPreviewPng(const assemble::Scene& scene, const PreviewOptions& opt) 
                         float z = l0 * a.z + l1 * b.z + l2 * c.z;
                         size_t zi = static_cast<size_t>(y) * opt.viewWidth + x;
                         const bool writeZ = !blend || detail::ShaderWritesDepth(scene, mat);
-                        const bool decal = blend && detail::IsNoseDecal(mat);
+                        const bool decal = blend && detail::IsFaceInkDecal(mat);
                         if (!decal && (blend ? (z < zbuf[zi]) : (z <= zbuf[zi]))) continue;
                         float r = mat.diffuse.x, g = mat.diffuse.y, bl = mat.diffuse.z, al = 1.0f;
                         if (tex) {
@@ -936,7 +944,7 @@ void RenderView(const assemble::Scene& scene, const ViewCamera& cam, int W, int 
                     float scrArea = std::fabs(den) * 0.5f;
                     if (scrArea > 1e-6f && uvArea > scrArea)
                         lod = std::min(static_cast<int>(mp->w.size()) - 1, static_cast<int>(std::floor(0.5f * std::log2(uvArea / scrArea) + 0.5f)));
-                    if (blend && detail::IsNoseDecal(mat)) lod = 0;
+                    if (blend && detail::IsFaceInkDecal(mat)) lod = 0;
                     if (mat.cardSkin || mat.mainUvFromUv1) lod = 0;   // thin body-paint strokes must not be mip-averaged away
                 }
                 for (int y = y0 - (y0 % step); y <= y1; y += step)
@@ -950,7 +958,7 @@ void RenderView(const assemble::Scene& scene, const ViewCamera& cam, int W, int 
                         float z = l0 * a.z + l1 * b.z + l2 * c.z;
                         size_t zi = static_cast<size_t>(y) * W + x;
                         const bool writeZ = !blend || detail::ShaderWritesDepth(scene, mat);
-                        const bool decal = blend && detail::IsNoseDecal(mat);
+                        const bool decal = blend && detail::IsFaceInkDecal(mat);
                         if (!decal && (blend ? (z < zbuf[zi]) : (z <= zbuf[zi]))) continue;
                         float r = mat.diffuse.x, g = mat.diffuse.y, bl = mat.diffuse.z, al = 1.0f;
                         // Diagnostic view modes (spec S13): per-pixel substitution of the shading, never touching
@@ -1796,7 +1804,7 @@ void BakeShaderTextures(assemble::Scene& scene, int maxSize, bool lit, std::stri
             // appearance, not a failed bake. Hiding it here erased nostrils and softened nose lines whose alpha sits near
             // the material's cutout. The "draws nothing" rule exists for solid parts that would become white sheets in MMD;
             // a transparent overlay is correct for a decal, so exempt this shader family.
-            const bool faceDecal = detail::IsNoseDecal(mat);
+            const bool faceDecal = detail::IsFaceInkDecal(mat);
             if (!faceDecal && solid < 16) {
                 // A modded hair shader (xukmi/HairFrontPlus and friends) can discard every fragment in the
                 // UV-flat bake while the game draws the authored hair texture. Hiding the material here made
@@ -2157,3 +2165,4 @@ std::vector<Vec3> ComputeMeshTangents(const assemble::SceneMesh& m) { return Com
 } // namespace detail
 
 } // namespace cardbridge::exporter
+

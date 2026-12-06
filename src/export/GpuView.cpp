@@ -1,4 +1,4 @@
-#include "export/GpuView.h"
+﻿#include "export/GpuView.h"
 
 #include "material/MaterialWorkbench.h"   // material::MaterialIdColor (the MaterialID diagnostic colour)
 
@@ -44,7 +44,7 @@ float ToLinear(float c);
 assemble::SceneMaterial LinearColours(const assemble::SceneMaterial& mat);
 int RenderQueueOf(const assemble::Scene& scene, const assemble::SceneMaterial& mat);
 bool IsOverlayMaterial(const assemble::Scene& scene, const assemble::SceneMaterial& mat);
-bool IsNoseDecal(const assemble::SceneMaterial& mat);   // Preview.cpp: face-paint decals draw over the skin
+bool IsFaceInkDecal(const assemble::SceneMaterial& mat);   // Preview.cpp: face-paint decals draw over the skin
 }
 using detail::LinearLight;
 using detail::ToLinear;
@@ -54,7 +54,7 @@ using detail::ToLinear;
 // Restrict such textures to level 0 so a sample with any implicit LOD still sees the authored stroke.
 static bool IsDecalTexture(const assemble::Scene& scene, int ti) {
     for (const auto& m : scene.materials) {
-        if (!detail::IsNoseDecal(m)) continue;
+        if (!detail::IsFaceInkDecal(m)) continue;
         if (m.texture == ti) return true;
         for (const auto& tb : m.texProps) if (tb.texture == ti) return true;
     }
@@ -1896,7 +1896,7 @@ bool GpuView::RenderImpl(const ViewCamera& cam, int W, int H, const std::vector<
                     // The plain (as exported / MMD) view must agree with the PMX writer: decide the bucket from the material's
                     // EXPORTED alpha (MmdLook.diffuse.w), not the scene's alpha flag. A main_alpha cutout over an opaque atlas
                     // exports opaque (the game writes depth for it): leaving it in the blended, depth-less pass let the co-located
-                    // interior lining sort through the garment — the see-through skirt in MMD view mode. Truly translucent
+                    // interior lining sort through the garment â€” the see-through skirt in MMD view mode. Truly translucent
                     // materials keep their 0.99 alpha and still blend, so the stockings/tights do not draw as solid black.
                     const MmdLook* look = I.plain && gs.material >= 0 && static_cast<size_t>(gs.material) < I.looks.size() ? &I.looks[static_cast<size_t>(gs.material)] : nullptr;
                     // The opaque shader family is drawn by the game with depth writes even when its texture carries a cutout
@@ -1921,7 +1921,7 @@ bool GpuView::RenderImpl(const ViewCamera& cam, int W, int H, const std::vector<
                         // test loses the authored nostrils even though the texture still carries them. Draw this shader
                         // family like the game's face paints - over the skin, without depth testing. Both view modes use
                         // this path, so standard and MMD ("as exported") views agree.
-                        const bool faceDecal = detail::IsNoseDecal(mat);
+                        const bool faceDecal = detail::IsFaceInkDecal(mat);
                         ctx->OMSetDepthStencilState(faceDecal ? I.depthNoTest : (zWrite ? I.depthOverlayWrite : I.depthOverlay), 0);
                         ctx->OMSetBlendState(I.blendOverlay, bf, 0xFFFFFFFFu);
                     } else {
@@ -2108,7 +2108,7 @@ bool GpuView::RenderImpl(const ViewCamera& cam, int W, int H, const std::vector<
                         const GpuTex* t = I.TextureFor(mat, *sh, tb.name, clamp);
                         ctx->PSSetShaderResources(tb.reg, 1, &t->srv);
                         // KKS records can carry 0xFFFFFFFF ("no sampler"): the texture shares a previously bound
-                        // sampler state, so leave it bound. A plain out-of-range s register is skipped as well — the
+                        // sampler state, so leave it bound. A plain out-of-range s register is skipped as well â€” the
                         // original crash was PSSetSamplers(0xFFFFFFFF) indexing d3d11.dll's sampler array.
                         if (!tb.hasSampler) continue;
                         if (tb.sampler >= D3D11_COMMONSHADER_SAMPLER_SLOT_COUNT) {
@@ -2231,3 +2231,4 @@ bool GpuView::RenderImpl(const ViewCamera& cam, int W, int H, const std::vector<
 }
 
 } // namespace cardbridge::exporter
+

@@ -279,19 +279,23 @@ MmdLook MmdMaterialLook(const assemble::Scene& scene, const assemble::SceneMater
     // MaterialEditor can replace a face ink material's _MainTex with an embedded white mask (the card's
     // eyeline override is one). The game and our shader bake paint that mask with _Color at run time, but
     // the PMX has no run-time _Color: a white diffuse over a white mask drew the lashes white in MMD and
-    // in the viewer's "as exported" view. Move the ink colour into the PMX material and drop the toon
-    // ambient (ink is unlit), so the strokes keep the card's colour on both paths.
+    // in the viewer's "as exported" view. Move the ink colour into the PMX material and drop the ambient
+    // (ink is unlit). The diffuse is boosted by 255/154 because MMD multiplies it by its 154/255 light;
+    // without the boost a white sclera renders grey and an untextured black lash gains an ambient grey
+    // (the author's texels, not a flat grey approximation).
     const bool faceInk = mat.shader.find("toon_eyew") != std::string::npos ||
                          mat.shader.find("toon_eye") != std::string::npos ||
                          mat.shader.find("toon_nose") != std::string::npos;
-    if (faceInk && mat.texture >= 0 && static_cast<size_t>(mat.texture) < scene.textures.size() &&
-        assemble::TextureIsWhiteMask(scene.textures[static_cast<size_t>(mat.texture)])) {
-        for (const auto& pr : mat.props)
-            if (pr.first == "_Color") {
-                look.diffuse.x = pr.second.x; look.diffuse.y = pr.second.y; look.diffuse.z = pr.second.z;
-                look.ambient = {0.0f, 0.0f, 0.0f};
-                break;
-            }
+    if (faceInk) {
+        float r = look.diffuse.x, g = look.diffuse.y, b = look.diffuse.z;
+        if (mat.texture >= 0 && static_cast<size_t>(mat.texture) < scene.textures.size() &&
+            assemble::TextureIsWhiteMask(scene.textures[static_cast<size_t>(mat.texture)])) {
+            for (const auto& pr : mat.props)
+                if (pr.first == "_Color") { r = pr.second.x; g = pr.second.y; b = pr.second.z; break; }
+        }
+        constexpr float kMmdLightBoost = 255.0f / 154.0f;
+        look.diffuse = {r * kMmdLightBoost, g * kMmdLightBoost, b * kMmdLightBoost, look.diffuse.w};
+        look.ambient = {0.0f, 0.0f, 0.0f};
     }
     // The face skin is a white base mask in the card's MaterialEditor face texture; the game tints it with
     // the material's _Color (the body skin colour). The bake leaves that base white, so the MMD/PMX face was

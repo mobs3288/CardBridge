@@ -4865,21 +4865,87 @@ Scene Assemble(const card::Card& card, resolve::Resolver& resolver, const Assemb
         }
         break;
     }
-    // A face ink texture that is only a neutral coverage mask is painted by the material's _Color at run
-    // time (the card's brow colour here). The PMX writer moves that colour into the exported material;
-    // the Lit fallback and the CPU preview read SceneMaterial::diffuse instead, so carry the same colour
-    // on the scene material too. Coloured ink textures are left alone.
+    // Face ink (brows, lashes, eye whites, irises, nose lines) is drawn unlit by the game; MikuMikuDance's
+    // 154/255 directional light otherwise turns white sclera grey and the material's ambient turns a black
+    // lash grey. A flat white toon ramp and no shadow tint keep the authored pixels, and a neutral coverage
+    // mask is painted by the material's _Color at run time (the card's black brow colour here).
     for (auto& mat : scene.materials) {
         const bool faceInk = mat.shader.find("toon_eyew") != std::string::npos ||
                              mat.shader.find("toon_eye") != std::string::npos ||
                              mat.shader.find("toon_nose") != std::string::npos;
-        if (!faceInk || mat.texture < 0 || static_cast<size_t>(mat.texture) >= scene.textures.size()) continue;
+        if (!faceInk) continue;
+        mat.toon.assign(assemble::kToonRows, Vec3{1, 1, 1});
+        mat.shadow = {1, 1, 1};
+        // Face ink is a thin decal: a mod head can wind the lash strip so the top edge faces away
+        // from the camera, and single-sided culling then removes the whole eyelash. The game's
+        // face-paint shaders are drawn unculled; do the same here.
+        mat.doubleSided = true;
+        // The lash/brow/nose strokes sit on (or a fraction of a millimetre behind) the face skin.
+        // Draw them as blended decals after the opaque eye/face, or the eye white and the closed
+        // lid skin hide them (a mod head's eyeline mesh can be behind the eye white).
+        const bool decal = mat.name.find("eyeline") != std::string::npos ||
+                           mat.name.find("mayuge") != std::string::npos ||
+                           mat.name.find("noseline") != std::string::npos ||
+                           mat.name.find("lash") != std::string::npos ||
+                           mat.shader.find("toon_nose") != std::string::npos;
+        if (decal) { mat.alpha = true; mat.translucent = true; }
+        if (mat.texture < 0 || static_cast<size_t>(mat.texture) >= scene.textures.size()) continue;
         if (!assemble::TextureIsWhiteMask(scene.textures[static_cast<size_t>(mat.texture)])) continue;
         for (const auto& pr : mat.props)
             if (pr.first == "_Color") {
                 mat.diffuse = {pr.second.x, pr.second.y, pr.second.z, mat.diffuse.w};
                 break;
             }
+    }
+    // A mod head can ship an eyeline mesh whose V axis is flipped relative to the base-game eyeline
+    // texture it reuses: the lash then samples the transparent half of the texture and disappears. If the
+    // mesh's own UVs find no ink but the vertically mirrored UVs do, bind a V-flipped copy of the texture
+    // to that one material. The PMX keeps its UVs, so the same lash appears in the viewer and in MMD.
+    for (size_t mi = 0; mi < scene.materials.size(); ++mi) {
+        auto& mat = scene.materials[mi];
+        if (mat.shader.find("toon_eyew") == std::string::npos) continue;
+        if (mat.name.find("eyeline") == std::string::npos && mat.name.find("mayuge") == std::string::npos) continue;
+        if (mat.texture < 0 || static_cast<size_t>(mat.texture) >= scene.textures.size()) continue;
+        const auto& tex = scene.textures[static_cast<size_t>(mat.texture)];
+        if (tex.width <= 0 || tex.height <= 0 || tex.rgba.size() < static_cast<size_t>(tex.width) * tex.height * 4) continue;
+        std::vector<const Vec2*> uvs;
+        for (const auto& mesh : scene.meshes)
+            for (const auto& sub : mesh.submeshes)
+                if (sub.material == static_cast<int>(mi))
+                    for (uint32_t vi : sub.indices) uvs.push_back(&mesh.vertices[vi].uv);
+        if (uvs.empty()) continue;
+        auto ink = [&](bool mirror) {
+            int count = 0;
+            for (const Vec2* uv : uvs) {
+                float u = uv->x - std::floor(uv->x), v = uv->y - std::floor(uv->y);
+                if (mirror) v = 1.0f - v;
+                const int x = std::min(tex.width - 1, static_cast<int>(u * tex.width));
+                const int y = std::min(tex.height - 1, static_cast<int>((1.0f - v) * tex.height));
+                const uint8_t* p = &tex.rgba[(static_cast<size_t>(y) * tex.width + x) * 4];
+                if (p[3] >= 128 && static_cast<int>(p[0]) + p[1] + p[2] < 330) ++count;
+            }
+            return count;
+        };
+        const int direct = ink(false), flipped = ink(true);
+        if (std::getenv("CARDBRIDGE_DEBUG_EYE"))
+            std::fprintf(stderr, "eyeline orient %s: uvs=%zu direct=%d flipped=%d\n", mat.name.c_str(), uvs.size(), direct, flipped);
+        if (direct > 2 || flipped < 4 || flipped < direct * 2) continue;
+        assemble::SceneTexture copy = tex;
+        copy.name += "_flipv";
+        const size_t row = static_cast<size_t>(copy.width) * 4;
+        std::vector<uint8_t> scratch(row);
+        for (int y = 0; y < copy.height / 2; ++y) {
+            uint8_t* a = &copy.rgba[static_cast<size_t>(y) * row];
+            uint8_t* b = &copy.rgba[static_cast<size_t>(copy.height - 1 - y) * row];
+            std::memcpy(scratch.data(), a, row);
+            std::memcpy(a, b, row);
+            std::memcpy(b, scratch.data(), row);
+        }
+        scene.textures.push_back(std::move(copy));
+        const int ni = static_cast<int>(scene.textures.size()) - 1;
+        mat.texture = ni;
+        for (auto& tb : mat.texProps) if (tb.name == "_MainTex") tb.texture = ni;
+        scene.warn("head", "eyeline '" + mat.name + "' samples an empty half of its texture; using its V-flipped copy");
     }
     {
         cbtime::Scope _("nipple tint + skin shade + ao");

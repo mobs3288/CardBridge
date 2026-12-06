@@ -6,6 +6,9 @@ All notable changes to CardBridge are documented here, following [Keep a Changel
 
 ### Fixed
 
+- **Face ink is unlit in the MMD / as-exported view, so the eye white stays white and the lash keeps its authored colour.** MikuMikuDance multiplies a material diffuse by its 154/255 light and adds the material ambient: a white sclera rendered grey, and the eye line's ambient wash turned a black lash grey. Face ink (eye white, iris, lash, brow, nose) now gets a flat white toon ramp, no shadow tint and ambient 0, with the diffuse carrying the 255/154 compensation; the PMX material and the viewer's MMD path agree.
+- **Thin face paint is drawn as a decal over the face.** A mod head can place the eyeline strip a fraction of a millimetre behind the eye white (or under the closed-lid skin), and single-sided culling removed the lash entirely. Eyeline/brow/nose materials are now double-sided blended decals drawn after the opaque face, with mip level 0, so the lash stays visible.
+- **A mod head's eyeline mesh with a flipped V axis finds its lash again.** When the eyeline UVs sample only the transparent half of the texture while the vertically mirrored UVs contain the authored stroke, that material gets a V-flipped copy of its texture (the PMX UVs are unchanged), which restores the missing Nino eyelashes in the viewer and the PMX.
 - **A modded hair shader that bakes empty no longer hides the hair.** Cards using `xukmi/HairFrontPlus` (or another modded hair shader) on accessory hair could lose the whole twin-tail/fringe: the UV-flat bake discarded every fragment, the material was marked "draws nothing" and hidden in the viewer and the PMX. Hair-like materials (name, shader or texture says hair) now keep their authored texture and draw through the plain path, so the pink twin-tails and the rest of the hair appear; a crest that genuinely paints nothing is still hidden.
 
 ## [0.18.8] - 2026-12-06
