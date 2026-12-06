@@ -4904,16 +4904,20 @@ Scene Assemble(const card::Card& card, resolve::Resolver& resolver, const Assemb
     for (size_t mi = 0; mi < scene.materials.size(); ++mi) {
         auto& mat = scene.materials[mi];
         if (mat.shader.find("toon_eyew") == std::string::npos) continue;
-        if (mat.name.find("eyeline") == std::string::npos && mat.name.find("mayuge") == std::string::npos) continue;
         if (mat.texture < 0 || static_cast<size_t>(mat.texture) >= scene.textures.size()) continue;
         const auto& tex = scene.textures[static_cast<size_t>(mat.texture)];
         if (tex.width <= 0 || tex.height <= 0 || tex.rgba.size() < static_cast<size_t>(tex.width) * tex.height * 4) continue;
         std::vector<const Vec2*> uvs;
+        bool usedByEyeline = false;
         for (const auto& mesh : scene.meshes)
             for (const auto& sub : mesh.submeshes)
-                if (sub.material == static_cast<int>(mi))
+                if (sub.material == static_cast<int>(mi)) {
+                    // Only the lash renderer: the eyebrow shares the material family (cf_m_mayuge_*) but its
+                    // brow stroke is not V-flipped, and flipping it turns a neutral brow into a sad one.
+                    if (mesh.name.find("eyeline") != std::string::npos) usedByEyeline = true;
                     for (uint32_t vi : sub.indices) uvs.push_back(&mesh.vertices[vi].uv);
-        if (uvs.empty()) continue;
+                }
+        if (!usedByEyeline || uvs.empty()) continue;
         auto ink = [&](bool mirror) {
             int count = 0;
             for (const Vec2* uv : uvs) {
