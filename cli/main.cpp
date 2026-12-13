@@ -245,6 +245,8 @@ void usage() {
         "             [--skin-ao F]                 Koikatsu's own look baked into the skin (cavity AO from the base body normal map,\n"
         "                                             Koikatsu's ink lines from the card's body detailId; 0 = off, 1 = default, up to 2,\n"
         "                                             complements --skin-shade, never stacks with it\n"
+        "             [--face-makeup F]             the card's 2D face makeup as it appears on the 3D face: 100 = the card (default),\n"
+        "                                             0 = a clean, portrait-like face (blush, paint highlights, lip/eye-shadow and gloss fade)\n"
         "             [--nipple-colour R,G,B]       nipple / areola tint, 0..255 each (default: a natural warm salmon-red)\n"
         "             [--card-nipples]              keep the card's own nipColor instead of the automatic pink tint\n"
         "             [--hide a,b] [--nude]          untick parts (outfit0.top,...) like the viewer's list: they are not\n"
@@ -953,6 +955,7 @@ int cmdConvert(const Args& a) {
     if (a.opt.count("skin-top")) ao.skinShadeTop = std::clamp(static_cast<float>(std::atof(a.get("skin-top").c_str())), 0.0f, 2.0f);
     if (a.opt.count("skin-width")) ao.skinShadeWidth = std::clamp(static_cast<float>(std::atof(a.get("skin-width").c_str())), 0.1f, 2.0f);
     if (a.opt.count("skin-ao")) ao.skinAo = std::clamp(static_cast<float>(std::atof(a.get("skin-ao").c_str())), 0.0f, 2.0f);
+    if (a.opt.count("face-makeup")) ao.faceMakeup = std::clamp(static_cast<float>(std::atof(a.get("face-makeup").c_str())) / 100.0f, 0.0f, 1.0f);
     if (a.has("card-nipples")) {
         ao.nippleColour = Vec4{0, 0, 0, 0};   // keep the card's own nipColor
     } else if (a.opt.count("nipple-colour")) {

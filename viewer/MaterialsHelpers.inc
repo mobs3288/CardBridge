@@ -414,6 +414,8 @@ std::vector<TweakRow> BuildTweakRows(int tab) {
         rows.push_back({1, kSkinAo, "Koikatsu AO (base body normal + detail lines)", "Skin shading"});
         rows.push_back({1, kNoseRidge, "Nose ridge shading: 1 = as in the card, 0 = off, 2 = stronger", "Skin shading"});
         rows.push_back({1, kNoseRidgeOpacity, "Nose ridge opacity: 0 = invisible, 1 = fully visible", "Skin shading"});
+        rows.push_back({0, -1, "Face makeup: the card's 3D blush, paint highlights and gloss (0 = the flat portrait look)", "Face"});
+        rows.push_back({1, kFaceMakeup, "Makeup strength", "Face"});
         rows.push_back({0, -1, "Translucent clothes: paint the see-through area on the garment", "Translucent clothes"});
         rows.push_back({2, kTransBrush, "Translucency brush: left-drag on a garment paints (right-drag erases)", "Translucent clothes"});
         rows.push_back({2, kTransErase, "Erase the paint instead of laying it down", "Translucent clothes"});

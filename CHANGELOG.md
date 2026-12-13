@@ -2,6 +2,16 @@
 
 All notable changes to CardBridge are documented here, following [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). CardBridge did not keep a changelog before 0.3.0; entries for earlier releases were reconstructed from the git history and the release notes that shipped with those releases, and are not expanded beyond what those show.
 
+## [0.18.18] - 2026-12-13
+
+### Added
+
+- **Face makeup strength, in the viewer's Look tab and as `--face-makeup 0..100`.** The bright cheek blush is the card's own mole/blush makeup layer, and the white cheek/nose/lip highlights are its face gloss baked into the 3D face texture; the 2D card portrait is drawn much softer. `100` keeps the card's 3D makeup (the default), `0` gives a clean, portrait-like face: the blush, paint highlights, lip/eye-shadow overlays and the gloss mask's highlights fade together. The viewer applies it on slider release with one reload; the export carries the current value.
+
+### Fixed
+
+- **A face makeup slot with colour alpha 0 is no longer drawn.** The paint, cheek and lip/eye-shadow create-job slots can carry an id while their card colour alpha is 0 ("this layer is off"); binding the texture anyway painted the layer at full strength.
+
 ## [0.18.15] - 2026-12-13
 
 ### Fixed

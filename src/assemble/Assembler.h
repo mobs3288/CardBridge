@@ -101,6 +101,10 @@ struct AssembleOptions {
     // SkinShade where skinShade darkened (no stacking); 0 = off, 1 = default, up to 2. Both are multiplied into the same
     // texture the PMX exporter references, so every viewer of the exported model sees them.
     float skinAo = 0.85f;
+    // The card's 2D face makeup (cheek blush / mole, paint highlights, lip and eye-shadow overlays, and the
+    // gloss mask's highlights) scaled by this factor. 1 = the card's 3D makeup; 0 = a clean, portrait-like
+    // face. The 2D portrait is drawn much softer than the 3D makeup, so this is a look control, not a repair.
+    float faceMakeup = 1.0f;
     bool autoCloth = false;                // DISABLED by default (revert to last good look): synthesised chains were rebinding hanging cloth
                                            // onto new bones and collapsing it toward the body. Opt-in with --auto-cloth / CARDBRIDGE_AUTO_CLOTH=1;
                                            // CARDBRIDGE_NO_AUTO_CLOTH=1 disables

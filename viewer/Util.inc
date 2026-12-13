@@ -93,6 +93,7 @@ struct Settings {
     float skinShadeTop = 1.2f;       // cleavage extent: 0 = none, 1 = the full breast line, 2 = toward the base of the neck
     float skinShadeWidth = 0.6f;     // cleavage width: 0.1 = hairline, 1 = the default, 2 = a broad gradient
     float skinAo = 0.85f;              // Koikatsu's own look baked into the skin (base body normal lighting + the detailId line mask); 0 = off
+    float faceMakeup = 1.0f;           // the card's 3D face makeup / gloss highlights (1 = the card, 0 = clean); persisted for new cards
     float noseRidge = 1.0f;            // head-mod centre nose ridge presentation (1 = authored, 0 = off, 2 = stronger)
     float noseRidgeOpacity = 1.0f;     // independent opacity layer (0 = invisible, 1 = fully visible)
     // The physical breast / hip jiggle settings, persisted here for new cards and the export (the Look tab edits the live set).
@@ -143,6 +144,7 @@ Settings LoadSettings() {
         s.skinShadeTop = static_cast<float>(j.value("skinShadeTop", 1.2));
         s.skinShadeWidth = static_cast<float>(j.value("skinShadeWidth", 0.6));
         s.skinAo = static_cast<float>(j.value("skinAo", 0.85));
+        s.faceMakeup = static_cast<float>(j.value("faceMakeup", 1.0));
         s.noseRidge = static_cast<float>(j.value("noseRidge", 1.0));
         s.noseRidgeOpacity = static_cast<float>(j.value("noseRidgeOpacity", 1.0));
         s.braAwarePhysics = j.value("braAwarePhysics", true);   // missing key in an older config => ON
@@ -198,6 +200,7 @@ void SaveSettings(const Settings& s) {
         j["skinShadeTop"] = s.skinShadeTop;
         j["skinShadeWidth"] = s.skinShadeWidth;
         j["skinAo"] = s.skinAo;
+        j["faceMakeup"] = s.faceMakeup;
         j["noseRidge"] = s.noseRidge;
         j["noseRidgeOpacity"] = s.noseRidgeOpacity;
         j["braAwarePhysics"] = s.braAwarePhysics;

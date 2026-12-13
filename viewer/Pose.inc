@@ -34,6 +34,8 @@ assemble::Pose BuildPose(const Loaded& L, bool includeSag = true) {
 // Re-skins every Direct3D view with the current pose (and the physics, when it is on) without a re-assembly, and refreshes the bone
 // positions the overlay draws. `seconds` is the wall time the physics preview advances by (0 only makes the chains follow the pose).
 // The jiggle honours JiggleSettings::simulationHz with its own fixed substeps and is drawn interpolated, so it is stable at any frame rate.
+void StartLoad(const std::string& path, int outfit, bool keepTweaks);
+
 void ApplyPoseLive(double seconds = 0.0) {
     std::shared_ptr<Loaded> L = Current();
     g.skin.clear();
@@ -551,6 +553,17 @@ void TweakEdited(int id, bool released) {
         return;
     }
     if (id == kNoseRidgeOpacity) { if (released) { g.settings.noseRidgeOpacity = g.tw.noseRidgeOpacity; SaveSettings(g.settings); } return; }
+    if (id == kFaceMakeup) {
+        // The makeup is baked into the face texture, so the slider takes effect on release with one reload
+        // (dragging it live would re-bake the face on every step).
+        if (released && !g.cardPath.empty()) {
+            g.settings.faceMakeup = g.tw.faceMakeup;
+            SaveSettings(g.settings);
+            Log("face makeup " + std::to_string(static_cast<int>(g.tw.faceMakeup * 100.0f + 0.5f)) + "% - reloading the face");
+            StartLoad(g.cardPath, -1, true);
+        }
+        return;
+    }
     if (IsLiveId(id)) { ApplyPoseLive(); return; }
     if (id == kSkinShade || id == kSkinShadeUnder || id == kSkinShadeTop || id == kSkinShadeWidth || id == kSkinAo ||
         id == kNipplePink || id == kNippleR || id == kNippleG || id == kNippleB) {
@@ -932,6 +945,7 @@ void StartLoad(const std::string& path, int outfit, bool keepTweaks = false) {
                     g.tw.skinShadeTop = g.settings.skinShadeTop;
                     g.tw.skinShadeWidth = g.settings.skinShadeWidth;
                     g.tw.skinAo = g.settings.skinAo;
+                    g.tw.faceMakeup = g.settings.faceMakeup;
                     g.tw.noseRidge = g.tw.noseRidgeApplied = g.settings.noseRidge;   // persisted default for new cards
                     g.tw.noseRidgeOpacity = g.settings.noseRidgeOpacity;
                     const Value& bv = c.body.at("shapeValueBody");
@@ -952,6 +966,7 @@ void StartLoad(const std::string& path, int outfit, bool keepTweaks = false) {
                 ao.skinShadeTop = g.tw.skinShadeTop;
                 ao.skinShadeWidth = g.tw.skinShadeWidth;
                 ao.skinAo = g.tw.skinAo;
+                ao.faceMakeup = g.tw.faceMakeup;
                 ao.autoCloth = g.autoCloth;
                 originalGarment = g.originalGarment;
                 if (std::fabs(g.tw.areola - g.tw.areolaCard) > 1e-4f) ao.areolaSize = g.tw.areola;

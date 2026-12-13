@@ -3648,6 +3648,7 @@ Scene Assemble(const card::Card& card, resolve::Resolver& resolver, const Assemb
             // cheek, lip line, mole); lips and eye shadow are overlays on the face material itself (_overtex1 / _overtex3).
             {
                 const std::string which = ref.partId + ".face";
+                const float faceMakeup = std::min(1.0f, std::max(0.0f, opt.faceMakeup));
                 auto layout = [&](const Value& l, bool mole) {
                     auto lerp = [](float a, float bb, float t) { return a + (bb - a) * t; };
                     Vec4 v = vec4Of(l);
@@ -3669,13 +3670,22 @@ Scene Assemble(const card::Card& card, resolve::Resolver& resolver, const Assemb
                 const char* paintVec[2] = {"_paint1", "_paint2"};
                 for (size_t k = 0; k < 2; ++k) {
                     const int64_t pid = mk.at("paintId").at(k).asInt();
-                    texs.push_back({paintTex[k], pid == 0 ? noneTex : rowTexture(405, pid, pre + "ChaFileMakeup.paintId", "PaintTex", "paint" + std::to_string(k + 1))});
-                    props.emplace_back(paintCol[k], pid == 0 ? Vec4{0, 0, 0, 0} : vec4Of(mk.at("paintColor").at(k)));
+                    Vec4 pc = vec4Of(mk.at("paintColor").at(k));
+                    pc.w *= faceMakeup;
+                    // The paint's colour alpha is its opacity. Many cards leave a paint slot's alpha
+                    // at 0 while its id still points at a texture; binding that texture made the
+                    // create job draw the layer anyway (the hard cheek blush / nose highlight).
+                    const bool paintOn = pid != 0 && pc.w > 0.001f;
+                    texs.push_back({paintTex[k], paintOn ? rowTexture(405, pid, pre + "ChaFileMakeup.paintId", "PaintTex", "paint" + std::to_string(k + 1)) : noneTex});
+                    props.emplace_back(paintCol[k], paintOn ? pc : Vec4{0, 0, 0, 0});
                     props.emplace_back(paintVec[k], layout(mk.at("paintLayout").at(k), false));
                 }
                 const int64_t cheekId = mk.at("cheekId").asInt();
-                texs.push_back({"_Texture4", cheekId == 0 ? noneTex : rowTexture(402, cheekId, pre + "ChaFileMakeup.cheekId", "CheekTex", "cheek")});
-                props.emplace_back("_Color4", cheekId == 0 ? Vec4{0, 0, 0, 0} : vec4Of(mk.at("cheekColor")));
+                Vec4 cheekColor = vec4Of(mk.at("cheekColor"));
+                cheekColor.w *= faceMakeup;
+                const bool cheekOn = cheekId != 0 && cheekColor.w > 0.001f;
+                texs.push_back({"_Texture4", cheekOn ? rowTexture(402, cheekId, pre + "ChaFileMakeup.cheekId", "CheekTex", "cheek") : noneTex});
+                props.emplace_back("_Color4", cheekOn ? cheekColor : Vec4{0, 0, 0, 0});
                 auto lip = rowTexture(404, faceV.at("lipLineId").asInt(), "ChaFileFace.lipLineId", "LiplineTex", "lipline");
                 if (lip) {
                     // Both strokes of the lip-line texture are preserved as authored: detecting them separately lets the
@@ -3684,10 +3694,16 @@ Scene Assemble(const card::Card& card, resolve::Resolver& resolver, const Assemb
                     scene.facialFeatures.upperLipLine = lips.upper;
                     scene.facialFeatures.lowerLipLine = lips.lower;
                 }
-                texs.push_back({"_Texture5", lip});
-                props.emplace_back("_Color5", vec4Of(faceV.at("lipLineColor")));
-                texs.push_back({"_Texture6", rowTexture(415, faceV.at("moleId").asInt(), "ChaFileFace.moleId", "MoleTex", "mole")});
-                props.emplace_back("_Color6", vec4Of(faceV.at("moleColor")));
+                Vec4 lipLineColor = vec4Of(faceV.at("lipLineColor"));
+                lipLineColor.w *= faceMakeup;
+                const bool lipLineOn = lip && lipLineColor.w > 0.001f;
+                texs.push_back({"_Texture5", lipLineOn ? lip : noneTex});
+                props.emplace_back("_Color5", lipLineOn ? lipLineColor : Vec4{0, 0, 0, 0});
+                Vec4 moleColor = vec4Of(faceV.at("moleColor"));
+                moleColor.w *= faceMakeup;
+                const bool moleOn = moleColor.w > 0.001f;
+                texs.push_back({"_Texture6", moleOn ? rowTexture(415, faceV.at("moleId").asInt(), "ChaFileFace.moleId", "MoleTex", "mole") : noneTex});
+                props.emplace_back("_Color6", moleOn ? moleColor : Vec4{0, 0, 0, 0});
                 props.emplace_back("_hokuro", layout(faceV.at("moleLayout"), true));
                 int job = createJobFor(which, "cf_m_face_create", texs, props, 1024);
                 if (job >= 0) {
@@ -3720,13 +3736,17 @@ Scene Assemble(const card::Card& card, resolve::Resolver& resolver, const Assemb
                     faceOverlayTex.clear();
                     faceOverlayColors.clear();
                     auto addOverlay = [&](const char* texName, const char* colName, int category, int64_t id, const std::string& prop, const char* key, const char* what, Vec4 col) {
-                        auto t = id == 0 ? noneTex : rowTexture(category, id, prop, key, what);
+                        // Alpha 0 is the card's "this overlay is off" (the lip/eye-shadow slot can still
+                        // carry an id). Binding the texture anyway paints the layer at full strength.
+                        col.w *= faceMakeup;
+                        const bool on = id != 0 && col.w > 0.001f;
+                        auto t = on ? rowTexture(category, id, prop, key, what) : noneTex;
                         int idx = -1;   // "none": the game clears the slot
                         if (t) { auto copy = t->rgba; idx = b.addSceneTexture(t->name, "face overlay", t->width, t->height, std::move(copy));
                             scene.textures[static_cast<size_t>(idx)].clamp = t->wrapMode == 1;
                             scene.textures[static_cast<size_t>(idx)].srgb = t->colorSpace == 1; }
                         faceOverlayTex.emplace_back(texName, idx);
-                        faceOverlayColors.emplace_back(colName, id == 0 ? Vec4{0, 0, 0, 0} : col);
+                        faceOverlayColors.emplace_back(colName, on ? col : Vec4{0, 0, 0, 0});
                     };
                     addOverlay("_overtex1", "_overcolor1", 403, mk.at("lipId").asInt(), pre + "ChaFileMakeup.lipId", "LipTex", "lip", vec4Of(mk.at("lipColor")));
                     addOverlay("_overtex3", "_overcolor3", 401, mk.at("eyeshadowId").asInt(), pre + "ChaFileMakeup.eyeshadowId", "EyeshadowTex", "eyeshadow", vec4Of(mk.at("eyeshadowColor")));
@@ -5157,6 +5177,24 @@ Scene Assemble(const card::Card& card, resolve::Resolver& resolver, const Assemb
             scene.warn("proportions", "proportion corrections are active (" + std::to_string(opt.proportionLayer.ops.size()) + " op(s)); faithful export = reset them (Proportions tab)");
     }
     if (opt.autoCloth && !std::getenv("CARDBRIDGE_NO_AUTO_CLOTH")) SynthesizeAutoCloth(scene, log);
+    // The face's gloss mask (DetailMask red) paints the cheek/nose highlights. The card's 2D portrait
+    // is flat; scaling the red channel with the face-makeup control keeps the authored skin and blush
+    // while the highlights fade out. Clone the texture so no other material sees the change.
+    if (opt.faceMakeup < 0.999f) {
+        const float k = std::min(1.0f, std::max(0.0f, opt.faceMakeup));
+        for (auto& mat : scene.materials) {
+            if (mat.name != "cf_m_face_00") continue;
+            for (auto& tb : mat.texProps) {
+                if (tb.name != "_DetailMask" || tb.texture < 0 || static_cast<size_t>(tb.texture) >= scene.textures.size()) continue;
+                assemble::SceneTexture copy = scene.textures[static_cast<size_t>(tb.texture)];
+                copy.name += "_makeup";
+                for (size_t i = 0; i + 3 < copy.rgba.size(); i += 4)
+                    copy.rgba[i] = static_cast<uint8_t>(copy.rgba[i] * k);
+                scene.textures.push_back(std::move(copy));
+                tb.texture = static_cast<int>(scene.textures.size()) - 1;
+            }
+        }
+    }
     // Reverted: the coincident-layer separation pass shifted the outer cape a few millimetres off its
     // lining, which made the black shell vanish in the GPU viewer and left only the yellow lining.
     // Both copies are now assembled exactly as the card authors them (with their original z-fighting).
