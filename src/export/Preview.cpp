@@ -113,9 +113,10 @@ bool IsNoseDecal(const assemble::SceneMaterial& mat) {
     return mat.shader.find("toon_nose") != std::string::npos;
 }
 
-// The lash and brow paints are decals too. A mod head can place the eyeline mesh a fraction of a millimetre
-// behind the eye white (the lash then vanishes under a normal depth test), and a closed lid moves the face
-// skin over it. The game draws these in its transparent queue over the face; mark them for the same pass.
+// The lash, brow and nose paints are decals. A mod head can place the eyeline mesh a fraction of a
+// millimetre behind the eye white (the lash then vanishes under a normal depth test), and a closed lid
+// moves the face skin over it. The game draws these in its transparent queue over the face; mark them
+// for the same pass. The eye white stays in the opaque pass so the thin lash can draw over it.
 bool IsFaceInkDecal(const assemble::SceneMaterial& mat) {
     return IsNoseDecal(mat) || mat.name.find("eyeline") != std::string::npos ||
            mat.name.find("mayuge") != std::string::npos || mat.name.find("lash") != std::string::npos;

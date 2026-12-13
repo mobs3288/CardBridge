@@ -113,6 +113,7 @@
 namespace cardbridge::exporter::detail {
 void FillShaderConstants(const shader::UnityProgram& prog, const assemble::SceneMaterial& mat, const float lightDir[3], const float camPos[3],
                          std::vector<std::vector<float>>& data, const std::vector<std::pair<std::string, Vec4>>* globals);
+bool IsFaceInkDecal(const assemble::SceneMaterial& mat);
 }
 
 #ifdef _WIN32
@@ -1547,6 +1548,19 @@ void unitTests() {
         look = exporter::MmdMaterialLook(s, s.materials[0]);
         CHECK(look.diffuse.x > 1.5f && look.diffuse.y > 1.5f && look.diffuse.z > 1.5f);
         CHECK(look.ambient.x < 1e-5f && look.ambient.y < 1e-5f && look.ambient.z < 1e-5f);
+    });
+    test("face ink: only the lash, brow and nose are decals; the eye white stays opaque under them", [] {
+        using namespace assemble;
+        // The lash is a decal drawn over the opaque eye white. The eye white itself must not join the
+        // decal pass, or it covers the thin authored lash (the Nino lash vanished that way).
+        SceneMaterial white; white.name = "cf_m_sirome_00"; white.shader = "Shader Forge/toon_eyew_lod0";
+        CHECK(!exporter::detail::IsFaceInkDecal(white));
+        SceneMaterial brow; brow.name = "cf_m_mayuge_00"; brow.shader = "Shader Forge/toon_eyew_lod0";
+        CHECK(exporter::detail::IsFaceInkDecal(brow));
+        SceneMaterial lash; lash.name = "cf_m_eyeline_00_up"; lash.shader = "Shader Forge/toon_eyew_lod0";
+        CHECK(exporter::detail::IsFaceInkDecal(lash));
+        SceneMaterial iris; iris.name = "cf_m_hitomi_00"; iris.shader = "Shader Forge/toon_eye_lod0";
+        CHECK(!exporter::detail::IsFaceInkDecal(iris));
     });
     test("MaterialEditor: an alpha-named shader override blends only when the shader it resolves writes no depth", [] {
         using namespace assemble;

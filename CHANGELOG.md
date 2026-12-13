@@ -2,6 +2,13 @@
 
 All notable changes to CardBridge are documented here, following [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). CardBridge did not keep a changelog before 0.3.0; entries for earlier releases were reconstructed from the git history and the release notes that shipped with those releases, and are not expanded beyond what those show.
 
+## [0.18.15] - 2026-12-13
+
+### Fixed
+
+- **A custom, wide eyelash no longer paints a black band around the eyes.** The Nino repair that fits a narrow UV strip onto the base-game lash, and the black-ink solidify, were applied to every eyeline material. A head mod that ships a full eyeline UV layout and its own lash texture (the Sayaka card, and many cards with a custom eyeline) had its strip stretched across the whole eyelid, then solidified to opaque black and grown by a texel. Those repairs now apply only to the base-game's thin `cw_t_eyeline_*` strip; a head-mod or MaterialEditor lash keeps its own UVs and alpha edges.
+- **The two lash meshes respect the card's eyeline weights.** `ChaFileFace.eyelineUpWeight` / `eyelineDownWeight` are the game's on/off and fade. Many cards leave the lower weight at 0, but the exporter still drew `cf_O_eyeline_low`, adding a black band under the eye in both the viewer and the PMX. A zero weight now hides that lash and a partial weight fades it.
+
 ## [0.18.14] - 2026-12-06
 
 ### Fixed

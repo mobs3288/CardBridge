@@ -3522,6 +3522,13 @@ Scene Assemble(const card::Card& card, resolve::Resolver& resolver, const Assemb
         auto faceTextureFor = [&](const std::string& rendererName) -> int {
             struct Spec { const char* renderer; int category; int64_t id; const char* property; const char* texKey; Vec4 color; };
             auto colorOf = [&](const char* field) { return kkColor(vec4Of(faceV.at(field))); };
+            if (std::getenv("CARDBRIDGE_DEBUG_FACE")) {
+                const Vec4 ec = colorOf("eyelineColor");
+                std::fprintf(stderr, "face eyeline upId=%lld upWeight=%.3f downId=%lld downWeight=%.3f color=(%.3f %.3f %.3f %.3f)\n",
+                             static_cast<long long>(faceV.at("eyelineUpId").asInt()), faceV.at("eyelineUpWeight").asFloat(),
+                             static_cast<long long>(faceV.at("eyelineDownId").asInt()), faceV.at("eyelineDownWeight").asFloat(),
+                             ec.x, ec.y, ec.z, ec.w);
+            }
             std::vector<Spec> specs;
             specs.push_back({"cf_O_mayuge", 406, faceV.at("eyebrowId").asInt(), "ChaFileFace.eyebrowId", "EyebrowTex", colorOf("eyebrowColor")});
             specs.push_back({"cf_O_eyeline", 412, faceV.at("eyelineUpId").asInt(), "ChaFileFace.eyelineUpId", "EyelineUpTex", colorOf("eyelineColor")});
@@ -4979,6 +4986,13 @@ Scene Assemble(const card::Card& card, resolve::Resolver& resolver, const Assemb
                 const int y = std::min(tex.height - 1, static_cast<int>((1.0f - (vert.uv.y - std::floor(vert.uv.y))) * tex.height));
                 if (tex.rgba[(static_cast<size_t>(y) * tex.width + x) * 4 + 3] >= 128) ++opaque;
             }
+            if (std::getenv("CARDBRIDGE_DEBUG_EYE"))
+                std::fprintf(stderr, "eyeline remap %s: u=[%.5f %.5f] v=[%.5f %.5f] opaque=%d/%zu tex='%s' source='%s'\n",
+                             mesh.name.c_str(), u0, u1, v0, v1, opaque, mesh.vertices.size(), tex.name.c_str(), tex.source.c_str());
+            // Only a narrow UV strip is a "samples the wrong tip" candidate. A mesh that maps most of
+            // the texture is a full authored layout (a head mod ships its own lash): remapping it would
+            // stretch the lash over the whole eyelid and make it thick.
+            if (u1 - u0 >= 0.5f && v1 - v0 >= 0.5f) continue;
             if (opaque * 5 >= static_cast<int>(mesh.vertices.size())) continue;   // the strip already finds the lash
             if (u1 - u0 < 1e-5f || v1 - v0 < 1e-5f) continue;
             const float tu0 = static_cast<float>(bx0) / tex.width, tu1 = static_cast<float>(bx1 + 1) / tex.width;
@@ -4986,6 +5000,16 @@ Scene Assemble(const card::Card& card, resolve::Resolver& resolver, const Assemb
             for (auto& vert : mesh.vertices) {
                 const float fu = (vert.uv.x - u0) / (u1 - u0), fv = (vert.uv.y - v0) / (v1 - v0);
                 vert.uv = {tu0 + fu * (tu1 - tu0), tv0 + fv * (tv1 - tv0)};
+            }
+            if (std::getenv("CARDBRIDGE_DEBUG_EYE")) {
+                int after = 0;
+                for (const auto& vert : mesh.vertices) {
+                    const int x = std::min(tex.width - 1, static_cast<int>((vert.uv.x - std::floor(vert.uv.x)) * tex.width));
+                    const int y = std::min(tex.height - 1, static_cast<int>((1.0f - (vert.uv.y - std::floor(vert.uv.y))) * tex.height));
+                    if (tex.rgba[(static_cast<size_t>(y) * tex.width + x) * 4 + 3] >= 128) ++after;
+                }
+                std::fprintf(stderr, "eyeline remap done %s: opaque=%d/%zu target u=[%.5f %.5f] v=[%.5f %.5f]\n",
+                             mesh.name.c_str(), after, mesh.vertices.size(), tu0, tu1, tv0, tv1);
             }
             scene.warn("head", "eyeline mesh '" + mesh.name + "' only sampled the tip of its lash; remapped its UVs onto the authored lash");
         }
@@ -5006,6 +5030,10 @@ Scene Assemble(const card::Card& card, resolve::Resolver& resolver, const Assemb
         if (!usedByEyeline) continue;
         const auto& tex = scene.textures[static_cast<size_t>(mat.texture)];
         if (tex.width <= 0 || tex.height <= 0 || tex.rgba.size() < static_cast<size_t>(tex.width) * tex.height * 4) continue;
+        // The black-ink solidify was for the base-game's thin, anti-aliased lash. A head mod or a
+        // MaterialEditor import already ships the finished lash: solidifying and growing it makes a
+        // heavy custom lash heavier still (and ignores the author's own alpha edges).
+        if (tex.name.rfind("cw_t_eyeline", 0) != 0) continue;
         size_t opaque = 0;
         unsigned long long rgb = 0;
         for (size_t i = 0; i < tex.rgba.size(); i += 4)
@@ -5041,6 +5069,28 @@ Scene Assemble(const card::Card& card, resolve::Resolver& resolver, const Assemb
         mat.texture = ni;
         for (auto& tb : mat.texProps) if (tb.name == "_MainTex") tb.texture = ni;
         scene.warn("head", "eyeline '" + mat.name + "' solidified to opaque black for the viewer and PMX");
+    }
+    // ChaFileFace.eyelineUpWeight / eyelineDownWeight are the game's on/off and fade for the two lash
+    // meshes. Many cards leave the lower weight at 0: drawing its mesh anyway paints a black band under
+    // the eye. A partial weight fades the lash in the viewer and the PMX too.
+    for (const auto& mesh : scene.meshes) {
+        const bool low = mesh.name.find("eyeline_low") != std::string::npos;
+        const bool up = mesh.name.find("eyeline") != std::string::npos && !low;
+        if (!up && !low) continue;
+        const float upW = static_cast<float>(card.face.at("eyelineUpWeight").asFloat(1.0));
+        const float downW = static_cast<float>(card.face.at("eyelineDownWeight").asFloat(0.0));
+        const float weight = std::min(1.0f, std::max(0.0f, low ? downW : upW));
+        for (const auto& sub : mesh.submeshes) {
+            if (sub.material < 0 || static_cast<size_t>(sub.material) >= scene.materials.size()) continue;
+            auto& mat = scene.materials[static_cast<size_t>(sub.material)];
+            if (std::getenv("CARDBRIDGE_DEBUG_FACE"))
+                std::fprintf(stderr, "eyeline weight mesh='%s' low=%d upW=%.3f downW=%.3f weight=%.3f mat='%s' hidden=%d\n",
+                             mesh.name.c_str(), low ? 1 : 0, upW, downW, weight, mat.name.c_str(), mat.hidden ? 1 : 0);
+            if (weight <= 0.001f) { mat.hidden = true; continue; }
+            mat.diffuse.w *= weight;
+            mat.alpha = true;
+            mat.translucent = true;
+        }
     }
     {
         cbtime::Scope _("nipple tint + skin shade + ao");
