@@ -2090,6 +2090,28 @@ void unitTests() {
         CHECK(IgnoresTextureAlpha(s, s.materials[0]));
         CHECK(exporter::MmdMaterialLook(s, s.materials[0]).diffuse.w > 0.999f);
     });
+    test("MMD look: a composited face paint stays blended, so the iris draws over the eye white", [] {
+        // The game draws the eye white and the iris as decals in one transparent queue with ZWrite off,
+        // the iris after the white. MMD only keeps that order when both are in its blended pass: an
+        // opaque eye white writes depth and cuts the iris/pupil wherever the eyeball curves in front.
+        using namespace assemble;
+        Scene s;
+        SceneShader sh;
+        sh.name = "Shader Forge/toon_eyew_lod0";
+        sh.queue = 2901;      // the game's face-paint queue
+        sh.zWrite = false;    // decal: depth-tested, never depth-writing
+        s.shaders.push_back(sh);
+        SceneMaterial white;
+        white.name = "cf_m_sirome_00";
+        white.shader = sh.name;
+        white.shaderIndex = 0;
+        s.materials.push_back(white);
+        CHECK(exporter::MmdMaterialLook(s, s.materials[0]).diffuse.w < 1.0f);   // blended like the iris
+        // An opaque-queue face paint keeps its solid alpha: only the game's composited ones blend.
+        s.shaders[0].queue = 2000;
+        s.shaders[0].zWrite = true;
+        CHECK(exporter::MmdMaterialLook(s, s.materials[0]).diffuse.w > 0.999f);
+    });
     test("shader constants: separate constant buffers keep their values at colliding byte offsets", [] {
         namespace detail = exporter::detail;
         shader::UnityProgram prog;

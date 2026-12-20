@@ -336,7 +336,13 @@ MmdLook MmdMaterialLook(const assemble::Scene& scene, const assemble::SceneMater
     // game's test passes, not translucency. MMD blended it (0.99) and let the stage show through the tights.
     // Shared with the viewer's texture preparation so both paths agree on this material.
     const bool alphaTestSolid = IsAlphaTestSolid(scene, mat);
-    const bool transparent = !ignoresAlpha && (mat.translucent || alphaCutout || (mat.alpha && !opaqueTexture && !alphaTestSolid));
+    // The face paints (eye white, iris, lashes, brows, nose line) are decals the game composites in its
+    // transparent queue with ZWrite off, in queue order - the iris over the white. MMD keeps no such
+    // order unless the materials are in its transparent pass: an OPAQUE eye white writes depth and cuts
+    // the iris wherever the eyeball curves in front of it (the pupil lost its top half under the lid).
+    // A face-ink material the game composites therefore stays transparent, exactly like the iris.
+    const bool faceInkOverlay = assemble::IsFaceInkShader(mat.shader) && assemble::EffectiveRenderQueue(scene, mat) >= 2450;
+    const bool transparent = !ignoresAlpha && (mat.translucent || alphaCutout || (mat.alpha && !opaqueTexture && !alphaTestSolid) || faceInkOverlay);
     if (transparent) look.diffuse.w = 0.99f;  // an authored alpha texture or an alpha cutout needs the material below 1 so MikuMikuDance keeps it in its transparent pass
     look.drawFlags = mat.doubleSided || tooth ? 0x01 : 0x00;   // teeth: seen from inside a mouth, a single-sided mesh can face away from the camera
     // A mesh cut to a shape by its texture (HasCutout): MMD's shadow map and edge use the whole mesh, so they would draw the cut-away part

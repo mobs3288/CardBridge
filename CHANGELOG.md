@@ -2,6 +2,12 @@
 
 All notable changes to CardBridge are documented here, following [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). CardBridge did not keep a changelog before 0.3.0; entries for earlier releases were reconstructed from the git history and the release notes that shipped with those releases, and are not expanded beyond what those show.
 
+## [0.18.20] - 2026-12-20
+
+### Fixed
+
+- **The iris/pupil is no longer cut by the eye white in MMD look.** The game composites the face paints (eye white, iris, lashes, brows, nose line) in one transparent queue with ZWrite off, the iris after the white - so the white never hides the iris even where the eyeball curves in front of it. The PMX wrote the eye white opaque: MikuMikuDance drew it in the depth-writing pass and the iris (blended, depth-tested) was cut wherever it lay behind the white, losing a band of the pupil under the lid. Face-ink materials in a transparent queue now export blended (alpha 0.99) like the iris, keeping the same material order. Regression test added.
+
 ## [0.18.19] - 2026-12-20
 
 ### Fixed
