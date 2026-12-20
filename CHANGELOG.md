@@ -2,6 +2,12 @@
 
 All notable changes to CardBridge are documented here, following [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). CardBridge did not keep a changelog before 0.3.0; entries for earlier releases were reconstructed from the git history and the release notes that shipped with those releases, and are not expanded beyond what those show.
 
+## [0.18.21] - 2026-12-20
+
+### Fixed
+
+- **A prefab whose GameObject name differs in case from the list row's asset name is no longer lost.** A mod's CSV can declare `p_acs_Futabahairxd2` while the bundle holds `p_acs_futabahairxd2`; the exact-name prefab lookup missed it and the item was reported as a missing bundle (two hair accessories dropped - the twintails of the Trixie card came out as thin ribbons). The lookup now falls back to the AssetBundle container table, which Unity matches case-insensitively, so the row resolves to the prefab actually shipped.
+
 ## [0.18.20] - 2026-12-20
 
 ### Fixed

@@ -193,7 +193,18 @@ int64_t UnityFile::findPrefabRoot(const std::string& goName) const {
         if (kv.second.parent == 0) return kv.first;   // the instantiated prefab's own root
         if (!first) first = kv.first;
     }
-    return first;
+    if (first) return first;
+    // A list row's asset name and the prefab GameObject's name need not agree in
+    // case (a mod's CSV says p_acs_Futabahairxd2 while the bundle holds
+    // p_acs_futabahairxd2). Unity's AssetBundle container paths are matched
+    // case-insensitively, so resolve through the container table before the
+    // asset is declared missing.
+    const PPtr asset = findAsset(goName);
+    if (!asset.isNull()) {
+        auto it = goToXform_.find(asset.pathId);
+        if (it != goToXform_.end()) return it->second;
+    }
+    return 0;
 }
 
 Mat4 UnityFile::worldMatrix(int64_t xformId, const std::map<int64_t, Mat4>* localOverride) const {
