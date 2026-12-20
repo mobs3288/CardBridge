@@ -330,6 +330,7 @@ void appendMoreAccessories(Card& c) {
 
     // How many elements does each outfit still need from its XML block?
     // (Computed from the parts state before anything is appended.)
+    std::map<int, int> chunkExtras;   // extras the coordinate chunk already carries (the XML's first elements)
     std::map<int, int> toAppend;
     for (const auto& [coord, xmlN] : xmlCount) {
         int current = 0;
@@ -337,10 +338,12 @@ void appendMoreAccessories(Card& c) {
             const auto& acc = c.outfits[static_cast<size_t>(coord)].accessory;
             if (acc.isMap()) current = std::max(0, static_cast<int>(acc.at("parts").size()) - 20);
         }
+        chunkExtras[coord] = current;
         toAppend[coord] = std::max(0, xmlN - current);
     }
 
     int coordinate = -1;
+    int seen = 0;      // XML elements of this coordinate walked so far
     int appended = 0;
     size_t pos = 0;
     while ((pos = xml.find('<', pos)) != std::string::npos) {
@@ -348,10 +351,16 @@ void appendMoreAccessories(Card& c) {
         if (end == std::string::npos) break;
         std::string tag = xml.substr(pos, end - pos);
         pos = end + 1;
-        if (tag.compare(0, 13, "<accessorySet") == 0) { coordinate = std::atoi(xmlAttr(tag, "type").c_str()); appended = 0; continue; }
+        if (tag.compare(0, 13, "<accessorySet") == 0) { coordinate = std::atoi(xmlAttr(tag, "type").c_str()); seen = 0; appended = 0; continue; }
         if (tag.compare(0, 10, "<accessory") != 0 || tag.compare(0, 13, "<accessorySet") == 0) continue;
         if (coordinate < 0 || static_cast<size_t>(coordinate) >= c.outfits.size()) continue;
-        if (appended >= toAppend[coordinate]) continue;   // the chunk already carries these
+        // The chunk carries the XML's FIRST extras (the game writes both from the same
+        // list), so the ones it lacks are the tail: skip what is already there, append
+        // the rest. Appending from the front instead duplicated slots 20+ N (the
+        // twin-ribbon case) and left the real tail extras out.
+        if (seen < chunkExtras[coordinate]) { ++seen; continue; }
+        if (appended >= toAppend[coordinate]) continue;
+        ++seen;
         ++appended;
         auto num = [&](const std::string& n, double def) { std::string v = xmlAttr(tag, n); return v.empty() ? def : std::atof(v.c_str()); };
         Value::Array colors;

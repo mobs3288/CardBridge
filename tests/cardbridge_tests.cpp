@@ -2730,6 +2730,40 @@ void unitTests() {
         CHECK(card::IsKoikatsuCharacterMarker(marker));
         CHECK(card::DetectImageSource(path) == card::ImageSourceKind::Coordinate);
     });
+    test("MoreAccessories: the XML's tail extras are appended, never copies of the chunk's", [] {
+        // The game double-writes extras: the coordinate chunk carries the first N and the XML
+        // carries the same list. When the XML is longer, only its TAIL (the slots the chunk
+        // lacks) may be appended - appending from the front duplicated slots 20+ and dropped
+        // the real tail (a hair-heavy card got 10 extra accessory layers over the face).
+        std::vector<Value> parts;
+        parts.push_back(testAccPart(123, 10, "a_n_headside"));
+        parts.push_back(testAccPart(123, 11, "a_n_headside"));
+        while (parts.size() < 20) parts.push_back(testAccPart(120, 0, ""));
+        parts.push_back(testAccPart(123, 111, "a_n_headside"));   // the chunk's extras
+        parts.push_back(testAccPart(123, 222, "a_n_headside"));
+        Value::Array coords;
+        for (int i = 0; i < 7; ++i)
+            coords.emplace_back(testCoordinateBin(
+                testClothesMap({static_cast<int64_t>(100 + i)}),
+                i == 0 ? testAccessoryMap(std::move(parts)) : testAccessoryMap({}), false, Value(Value::Map{})));
+        const std::string xml =
+            "<additionalAccessories version=\"2.0.21.1\">"
+            "<accessorySet type=\"0\">"
+            "<accessory type=\"123\" id=\"111\" parentKey=\"a_n_headside\" />"
+            "<accessory type=\"123\" id=\"222\" parentKey=\"a_n_headside\" />"
+            "<accessory type=\"123\" id=\"333\" parentKey=\"a_n_headside\" />"
+            "<accessory type=\"123\" id=\"444\" parentKey=\"a_n_headside\" />"
+            "</accessorySet></additionalAccessories>";
+        Value::Map kkex;
+        kkex.emplace_back(Value(std::string("moreAccessories")), testMoreAccessoriesExtended(xml));
+        const std::string path = writeTestCardFile("moreacc_tail.png", Value(std::move(coords)), testToruParameter(),
+                                                   testToruStatus(), testToruHair(), Value(std::move(kkex)));
+        card::Card c = card::LoadCard(path);
+        const auto& a = c.outfits[0].accessory.at("parts").asArray();
+        CHECK(a.size() == 24);                                    // 20 + the XML's 4 extras
+        CHECK(a[20].at("id").asInt() == 111 && a[21].at("id").asInt() == 222);
+        CHECK(a[22].at("id").asInt() == 333 && a[23].at("id").asInt() == 444);
+    });
     test("card family detection by marker (viewer profile selection)", [] {
         const std::string kk = writeTestCardFile("family_kk.png", testToruCoords(), testToruParameter(), testToruStatus(), testToruHair(), Value());
         const std::string sun = writeTestCardFile("family_sun.png", testToruCoords(), testToruParameter(), testToruStatus(), testToruHair(), Value(),

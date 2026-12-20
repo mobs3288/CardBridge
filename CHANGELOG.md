@@ -2,6 +2,12 @@
 
 All notable changes to CardBridge are documented here, following [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). CardBridge did not keep a changelog before 0.3.0; entries for earlier releases were reconstructed from the git history and the release notes that shipped with those releases, and are not expanded beyond what those show.
 
+## [0.18.19] - 2026-12-20
+
+### Fixed
+
+- **MoreAccessories extras are appended from the end of the XML, not the start.** The coordinate chunk and the MoreAccessories XML both carry the accessory slots past 20 (the game double-writes them), and the loader appended the XML's *first* elements on top of the chunk's instead of the tail it lacks. Slots 20+ were duplicated at the end and the real tail was dropped - a hair-heavy card (hair worn entirely as accessories) got a dozen extra hair layers hanging over the face. The loader now skips the elements the chunk already carries and appends only the rest. Regression test added.
+
 ## [0.18.18] - 2026-12-13
 
 ### Added
