@@ -350,6 +350,8 @@ struct SceneExpression {
 struct SceneChain {
     std::string name, part;
     std::vector<int> bones;
+    bool autoCloth = false;           // synthesized by AutoCloth for a garment with no authored chain: cloth that must
+                                      // not be pushed out of colliders it starts inside (its rest pose is the authored drape)
     float damping = 0.1f, elasticity = 0.1f, stiffness = 0.1f, inert = 0.0f;
     // The same three per bone (parallel to `bones`), with the component's distribution curves applied along the chain (the curve is read at
     // the bone's distance from the root over the chain's length, as the component does): a ponytail with stiffness 1 near the root and 0 at

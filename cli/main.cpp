@@ -14,6 +14,7 @@
 // from the card, the CardBridge library folder and the user's mods folder.
 
 #include "core/Version.h"
+#include "mcp.h"
 #include "shader/Dxbc.h"
 #include "shader/UnityShader.h"
 #include "shader/Sm4.h"
@@ -22,6 +23,7 @@
 #include <nlohmann/json.hpp>
 #include "assemble/Assembler.h"
 #include "assemble/JiggleSettings.h"
+#include "assemble/PhysicsSim.h"
 #include "assemble/Pose.h"
 #include "assemble/Proportions.h"
 #include "assemble/ProportionTransfer.h"
@@ -1101,6 +1103,24 @@ int cmdConvert(const Args& a) {
         if (fixEnv && *fixEnv) fixGarments = std::string(fixEnv) != "0";
         if (fixGarments)
             assemble::FixGarmentIntersections(scene);
+        // Test aid: CARDBRIDGE_SETTLE_OUTFIT=1 runs the outfit/accessory chains (auto cloth, skirts) to
+        // their settled state, the equilibrium the viewer's live preview shows, before the preview renders.
+        // =full runs everything together - bust, butt and cloth - as the viewer does, for 360 steps
+        // whether or not it reports still, so a chain that never settles shows itself in the render.
+        if (const char* so = std::getenv("CARDBRIDGE_SETTLE_OUTFIT")) {
+            const bool fullSim = std::string(so) == "full";
+            assemble::PhysicsSim sim;
+            const assemble::Pose rest;
+            const std::vector<Mat4> poseWorld = assemble::BoneWorlds(scene, rest);
+            sim.Reset(scene, poseWorld, true, true, jiggle, !fullSim, !fullSim);
+            std::vector<Mat4> skin = assemble::SkinMatrices(scene, rest);
+            int steps = 0;
+            const int maxSteps = fullSim ? 360 : 240;
+            for (; steps < maxSteps; ++steps)
+                if (!sim.Step(scene, poseWorld, 1, skin) && !fullSim) break;
+            assemble::BakeSkin(scene, skin);
+            if (std::getenv("CARDBRIDGE_DEBUG_SETTLE")) std::fprintf(stderr, "outfit settle (%s): %d steps\n", fullSim ? "full" : "outfit", steps);
+        }
     }
     poseTimer.Stop();
 
@@ -2076,6 +2096,7 @@ int main(int argc, char** argv) {
         else if (cmd == "shader") rc = cmdShader(a);
         else if (cmd == "shader-run") rc = cmdShaderRun(a);
         else if (cmd == "simplify-bench") { rc = cmdSimplifyBench(a); return rc; }
+        else if (cmd == "mcp") return cardbridge::RunMcpServer();
         else if (cmd == "skin-bench") {
             const int repeats = a.opt.count("repeats") ? std::atoi(a.get("repeats").c_str()) : 30;
             std::string summary;

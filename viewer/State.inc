@@ -654,7 +654,7 @@ struct App {
     bool jiggleBust = true, jiggleButt = true;   // the exported PMX's jiggle physics: bust and butt both on by default (flip in the Look tab, or --no-jiggle-bust / --no-jiggle-butt)
     assemble::JiggleSettings jiggle;   // the physical settings the preview and the export share (Strength replaces the old jiggle intensity)
     bool braAwarePhysics = true;   // export: adjust breast physics only when a supportive bra is confidently detected
-    bool autoCloth = false;                       // Look tab: synthesize bones/physics for hanging cloth without authored DynamicBone (sleeves, wings, tails) — off by default to match the CLI
+    bool autoCloth = true;                        // Look tab: synthesize bones/physics for hanging cloth without authored DynamicBone (sleeves, wings, tails)
     bool originalGarment = true;                  // Look tab: keep the card's own garment vertices, the drape exactly as the viewer shows it (no vertex fix); off = run the clipping correction in the preview and the export
     int bakeQuality = 0;                          // Look tab: shader bake quality, 0 = standard (1024), 1 = high (2048), 2 = ultra (4096); same presets as the CLI
     bool upscaleTextures = false;                 // Look tab: upscale the PMX's colour textures 2x (open source, optional)

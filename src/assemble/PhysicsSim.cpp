@@ -201,6 +201,27 @@ void PhysicsSim::Reset(const Scene& scene, const std::vector<Mat4>& poseWorld, b
         for (size_t j = i + 1; j < jiggles_.size(); ++j)
             if (jiggles_[j].bust == jiggles_[i].bust && jiggles_[j].sideSign < 0) { jigglePairs_.push_back({static_cast<int>(i), static_cast<int>(j)}); break; }
     }
+    // The rest-overlap rule for the synthesized auto-cloth chains: a chain whose links start inside a collider
+    // must not be pushed out of it at rest, or the settled drape drifts away from the authored shape (auto
+    // cloth would then never be 1:1 with auto cloth off). Authored chains keep the original collide-always rule.
+    for (Chain& chain : chains_) {
+        chain.skipColliders.assign(colliders_.size(), 0);
+        if (chain.hair || !scene.chains[chain.scene].autoCloth) continue;
+        const float radius = std::max(0.004f, scene.chains[chain.scene].radius);
+        for (size_t ci = 0; ci < colliders_.size(); ++ci) {
+            const WorldCollider& c = colliders_[ci];
+            const Vec3 ab = sub(c.b, c.a);
+            const float len2 = dot(ab, ab);
+            for (size_t k = 1; k < chain.particles.size(); ++k) {
+                const Particle& p = particles_[static_cast<size_t>(chain.particles[k])];
+                float t = 0.0f;
+                if (len2 > 1e-12f) t = std::max(0.0f, std::min(1.0f, dot(sub(p.pos, c.a), ab) / len2));
+                const Vec3 q = c.a + ab * t;
+                const Vec3 d = sub(p.pos, q);
+                if (dot(d, d) < (c.radius + radius) * (c.radius + radius)) { chain.skipColliders[ci] = 1; break; }
+            }
+        }
+    }
     for (JiggleChain& jc : jiggles_) {
         const SceneChain& sc = scene.chains[jc.scene];
         const float radius = std::max(0.004f, sc.radius);
@@ -345,9 +366,14 @@ bool PhysicsSim::StepGeneric(const Scene& scene, const std::vector<Mat4>& poseWo
                 const float maxLen = p.restLen * (1.0f - sc.stiffness) * 2.0f * chain.envelopeScale;
                 if (len > maxLen && len > 1e-9f) p.pos = p.pos + d * ((len - maxLen) / len);
             }
-            // Hair meets only its fitted channel; garments and every other generic chain keep meeting the scene's own colliders.
+            // Hair meets only its fitted channel; garments and every other generic chain keep meeting the scene's own
+            // colliders, except the ones the chain started inside at rest (contact with its own rest pose is not a collision).
             const auto& hit = chain.hair ? hairColliders_ : colliders_;
-            for (const auto& c : hit) collide(p.pos, sc.radius, c.a, c.b, c.radius);
+            for (size_t ci = 0; ci < hit.size(); ++ci) {
+                if (!chain.hair && ci < chain.skipColliders.size() && chain.skipColliders[ci]) continue;
+                const WorldCollider& c = hit[ci];
+                collide(p.pos, sc.radius, c.a, c.b, c.radius);
+            }
             const Vec3 dd = sub(par.pos, p.pos);
             const float dl = length(dd);
             if (dl > 1e-9f) p.pos = p.pos + dd * ((dl - p.restLen) / dl);

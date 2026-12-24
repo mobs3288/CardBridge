@@ -65,6 +65,7 @@ private:
         bool primed = false;
         bool jiggle = false;       // the body's own bust / butt chain: a shake hits it harder than hair
         bool hair = false;         // a hair chain: meets only the fitted collider channel, never the cloth-sized game colliders
+        std::vector<char> skipColliders;   // colliders the chain starts inside at rest (its own rest pose is not a collision)
         float envelopeScale = 1.0f;   // a jiggle chain: how wide its swing is, the intensity (see Reset)
     };
     struct JiggleLink {
