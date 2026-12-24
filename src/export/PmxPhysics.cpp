@@ -456,7 +456,15 @@ void AddPhysics(const assemble::Scene& scene, pmx::Model& model, float scale, bo
             // A jiggle joint's rotational spring is the preview's linear spring about the joint: torque = k r^2 theta, i.e. the
             // body's own inertia times (stiffness / mass). It lets the part hang and swing instead of pinning it to the rest pose.
             float jigSpring = 0.0f;
-            if (jigBody) jigSpring = own * (js.stiffness / std::max(0.01f, self.mass));
+            if (jigBody) {
+                jigSpring = own * (js.stiffness / std::max(0.01f, self.mass));
+                // MMD applies real gravity and has no notion of the body carrying the part (the preview models that support:
+                // kJiggleSupport; MMD does not). With only the soft spring the bust rests against its joint limits and keeps
+                // chattering there. Hold the weight within a third of the flop envelope, like the hair path does, but never
+                // past the spring the 120 Hz solver integrates cleanly.
+                const float hold = lever * kMmdWorldGravity / std::max(0.02f, 0.33f * std::max(jigRange[0], 0.05f));
+                jigSpring = std::max(jigSpring, std::min(hold, capK));
+            }
             pmx::Joint j;
             j.name = ch.name + " " + std::to_string(k);
             j.bodyA = bodyA;
@@ -688,73 +696,123 @@ void AddPhysics(const assemble::Scene& scene, pmx::Model& model, float scale, bo
     AddLegFollow(scene, model);
 }
 
-void AddLegFollow(const assemble::Scene& scene, pmx::Model& model) {
+namespace {
+
+// The legs as the leg-follow pass sees them (Koikatsu's standard names) and the geometry derived from them.
+struct LegFrame {
+    bool valid = false;
+    int thigh[2] = {-1, -1};
+    Vec3 front, hips;
+    float hipY = 0.0f, kneeY = 0.0f, legLen = 0.0f;
+};
+
+LegFrame FindLegFrame(const assemble::Scene& scene) {
+    LegFrame lf;
     auto find = [&](const std::string& name) {
         for (size_t i = 0; i < scene.bones.size(); ++i) if (scene.bones[i].name == name) return static_cast<int>(i);
         return -1;
     };
-    int thigh[2], knee[2], foot[2], toes[2];
+    int knee[2], foot[2], toes[2];
     for (int s = 0; s < 2; ++s) {
         const std::string side = s == 0 ? "L" : "R";
-        thigh[s] = find("cf_j_thigh00_" + side); knee[s] = find("cf_j_leg01_" + side);
+        lf.thigh[s] = find("cf_j_thigh00_" + side); knee[s] = find("cf_j_leg01_" + side);
         foot[s] = find("cf_j_foot_" + side); toes[s] = find("cf_j_toes_" + side);
-        if (thigh[s] < 0 || knee[s] < 0 || foot[s] < 0 || toes[s] < 0) return;
+        if (lf.thigh[s] < 0 || knee[s] < 0 || foot[s] < 0 || toes[s] < 0) return lf;
     }
-    if (model.bones.size() < scene.bones.size()) return;
     auto pos = [&](int b) { return scene.bones[static_cast<size_t>(b)].pos; };
     auto flat = [](Vec3 v) { return Vec3{v.x, 0.0f, v.z}; };
-    const Vec3 front = normalize(flat(sub(pos(toes[0]), pos(foot[0])) + sub(pos(toes[1]), pos(foot[1]))));
-    const Vec3 hips = (pos(thigh[0]) + pos(thigh[1])) * 0.5f;
-    const float hipY = std::max(pos(thigh[0]).y, pos(thigh[1]).y), kneeY = std::max(pos(knee[0]).y, pos(knee[1]).y);
-    const float legLen = hipY - std::min(pos(foot[0]).y, pos(foot[1]).y);
-    if (length(front) < 0.5f || legLen <= 0.0f) return;
-    auto underLeg = [&](int b) {
-        for (int p = b; p >= 0; p = scene.bones[static_cast<size_t>(p)].parent)
-            if (p == thigh[0] || p == thigh[1]) return true;
+    lf.front = normalize(flat(sub(pos(toes[0]), pos(foot[0])) + sub(pos(toes[1]), pos(foot[1]))));
+    lf.hips = (pos(lf.thigh[0]) + pos(lf.thigh[1])) * 0.5f;
+    lf.hipY = std::max(pos(lf.thigh[0]).y, pos(lf.thigh[1]).y);
+    lf.kneeY = std::max(pos(knee[0]).y, pos(knee[1]).y);
+    lf.legLen = lf.hipY - std::min(pos(foot[0]).y, pos(foot[1]).y);
+    lf.valid = length(lf.front) >= 0.5f && lf.legLen > 0.0f;
+    return lf;
+}
+
+bool UnderLeg(const assemble::Scene& scene, const LegFrame& lf, int b) {
+    for (int p = b; p >= 0; p = scene.bones[static_cast<size_t>(p)].parent)
+        if (p == lf.thigh[0] || p == lf.thigh[1]) return true;
+    return false;
+}
+
+// Is this hanging root over the legs, and how much may it follow each thigh (MMD's 付与 append)? A garment hanging
+// over the legs: tied between the knees and a bit above the hips, near the hips, reaching below the hip joints.
+// `r` is the root's position and `underLeg` says the root already hangs from a thigh (both in scene units).
+bool LegFollowRates(const assemble::Scene& scene, const LegFrame& lf, Vec3 r, bool underLeg, float lowest, float rate[2]) {
+    rate[0] = rate[1] = 0.0f;
+    auto flat = [](Vec3 v) { return Vec3{v.x, 0.0f, v.z}; };
+    if (r.y < lf.kneeY || r.y > lf.hipY + 0.5f * (lf.hipY - lf.kneeY) || length(flat(sub(r, lf.hips))) > 0.5f * lf.legLen ||
+        lowest >= lf.hipY || underLeg)
         return false;
-    };
-    // The bones that move after the leg: an append parent has to be solved (foot IK included) before the bone that follows it.
-    auto lateLayer = [&](int top) {
-        for (size_t b = 0; b < model.bones.size(); ++b)
-            for (int p = static_cast<int>(b); p >= 0; p = model.bones[static_cast<size_t>(p)].parent)
-                if (p == top) { model.bones[b].layer = std::max(model.bones[b].layer, 1); break; }
-    };
+    const Vec3 across = normalize(flat(sub(scene.bones[static_cast<size_t>(lf.thigh[0])].pos, scene.bones[static_cast<size_t>(lf.thigh[1])].pos)));
+    const float halfHip = std::max(1e-4f, 0.5f * length(flat(sub(scene.bones[static_cast<size_t>(lf.thigh[0])].pos, scene.bones[static_cast<size_t>(lf.thigh[1])].pos))));
+    for (int s = 0; s < 2; ++s) {
+        const Vec3 d = flat(sub(r, scene.bones[static_cast<size_t>(lf.thigh[s])].pos));
+        const float ahead = length(d) > 1e-5f ? clamp01((d.x * lf.front.x + d.z * lf.front.z) / length(d)) : 0.0f;
+        // In front of the thigh it takes the whole share; the piece between the legs two thirds of each (both thighs reach under it).
+        const float share = clamp01(1.0f - std::fabs(d.x * across.x + d.z * across.z) / (3.0f * halfHip));
+        rate[s] = kLegFollow * ahead * share;
+    }
+    return true;
+}
+
+// The bones that move after the leg: an append parent has to be solved (foot IK included) before the bone that follows it.
+void LateLayer(pmx::Model& model, int top) {
+    for (size_t b = 0; b < model.bones.size(); ++b)
+        for (int p = static_cast<int>(b); p >= 0; p = model.bones[static_cast<size_t>(p)].parent)
+            if (p == top) { model.bones[b].layer = std::max(model.bones[b].layer, 1); break; }
+}
+
+} // namespace
+
+bool ApplyLegFollowToBone(const assemble::Scene& scene, pmx::Model& model, int bone, Vec3 rootPos, float lowestY) {
+    if (model.bones.size() < scene.bones.size() || bone < 0 || static_cast<size_t>(bone) >= model.bones.size()) return false;
+    pmx::Bone& rb = model.bones[static_cast<size_t>(bone)];
+    if (rb.appendParent >= 0) return false;
+    const LegFrame lf = FindLegFrame(scene);
+    if (!lf.valid) return false;
+    const int parent = rb.parent;
+    const bool underLeg = parent >= 0 && static_cast<size_t>(parent) < scene.bones.size() && UnderLeg(scene, lf, parent);
+    float rate[2];
+    if (!LegFollowRates(scene, lf, rootPos, underLeg, lowestY, rate)) return false;
+    const int lead = rate[0] >= rate[1] ? 0 : 1;
+    if (rate[lead] < 0.05f) return false;
+    rb.appendParent = lf.thigh[lead];
+    rb.appendRatio = rate[lead];
+    LateLayer(model, bone);
+    return true;
+}
+
+void AddLegFollow(const assemble::Scene& scene, pmx::Model& model) {
+    if (model.bones.size() < scene.bones.size()) return;
+    const LegFrame lf = FindLegFrame(scene);
+    if (!lf.valid) return;
     for (const auto& ch : scene.chains) {
         if (ch.characterOwn) continue;
         const std::vector<int> bones = PhysicsChainBones(scene, ch);
         if (bones.size() < 2) continue;
         const int root = bones[0];
-        const Vec3 r = pos(root);
-        float lowest = r.y;
-        for (int b : bones) lowest = std::min(lowest, pos(b).y);
-        // A garment hanging over the legs: tied between the knees and a bit above the hips, near the hips, reaching below the hip joints.
-        if (r.y < kneeY || r.y > hipY + 0.5f * (hipY - kneeY) || length(flat(sub(r, hips))) > 0.5f * legLen || lowest >= hipY || underLeg(root)) continue;
-        if (model.bones[static_cast<size_t>(root)].appendParent >= 0) continue;
+        float lowest = scene.bones[static_cast<size_t>(root)].pos.y;
+        for (int b : bones) lowest = std::min(lowest, scene.bones[static_cast<size_t>(b)].pos.y);
         float rate[2];
-        const Vec3 across = normalize(flat(sub(pos(thigh[0]), pos(thigh[1]))));
-        const float halfHip = std::max(1e-4f, 0.5f * length(flat(sub(pos(thigh[0]), pos(thigh[1])))));
-        for (int s = 0; s < 2; ++s) {
-            const Vec3 d = flat(sub(r, pos(thigh[s])));
-            const float ahead = length(d) > 1e-5f ? clamp01((d.x * front.x + d.z * front.z) / length(d)) : 0.0f;
-            // In front of the thigh it takes the whole share; the piece between the legs two thirds of each (both thighs reach under it).
-            const float share = clamp01(1.0f - std::fabs(d.x * across.x + d.z * across.z) / (3.0f * halfHip));
-            rate[s] = kLegFollow * ahead * share;
-        }
+        if (!LegFollowRates(scene, lf, scene.bones[static_cast<size_t>(root)].pos, UnderLeg(scene, lf, root), lowest, rate)) continue;
+        if (model.bones[static_cast<size_t>(root)].appendParent >= 0) continue;
         const int lead = rate[0] >= rate[1] ? 0 : 1;
         if (rate[lead] < 0.05f) continue;
         pmx::Bone& rb = model.bones[static_cast<size_t>(root)];
-        rb.appendParent = thigh[lead];
+        rb.appendParent = lf.thigh[lead];
         rb.appendRatio = rate[lead];
-        lateLayer(root);
+        LateLayer(model, root);
         // A piece between the legs (the front of a skirt) follows both: the other leg turns the root's parent, when that bone carries this chain alone.
         const int parent = scene.bones[static_cast<size_t>(root)].parent;
-        if (rate[1 - lead] < 0.05f || parent < 0 || underLeg(parent) || model.bones[static_cast<size_t>(parent)].appendParent >= 0) continue;
+        if (rate[1 - lead] < 0.05f || parent < 0 || UnderLeg(scene, lf, parent) || model.bones[static_cast<size_t>(parent)].appendParent >= 0) continue;
         int children = 0;
         for (const auto& b : scene.bones) children += b.parent == parent ? 1 : 0;
         if (children != 1) continue;
-        model.bones[static_cast<size_t>(parent)].appendParent = thigh[1 - lead];
+        model.bones[static_cast<size_t>(parent)].appendParent = lf.thigh[1 - lead];
         model.bones[static_cast<size_t>(parent)].appendRatio = rate[1 - lead];
-        lateLayer(parent);
+        LateLayer(model, parent);
     }
 }
 

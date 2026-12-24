@@ -39,7 +39,7 @@ struct ExportOptions {
     std::string upscalerModel = "waifu2x";         // "waifu2x" or "realesrgan" (x4plus-anime)
     bool physics = true;           // rigid bodies and joints for hair, skirts and ribbons; false = a rigid PMX with no physics at all
     bool jiggleBust = true;        // breast jiggle physics (the body's own jiggle chains); default on
-    bool jiggleButt = false;       // hip / butt jiggle physics; default off - the card's butt sway reads as the back of the skirt vibrating. [--jiggle-butt] enables it
+    bool jiggleButt = true;        // hip / butt jiggle physics; on by default, [--no-jiggle-butt] turns it off
     assemble::JiggleSettings jiggle = {};   // the physical breast / hip jiggle settings, shared with the live preview (see assemble/JiggleSettings.h)
     // Bra-Aware Breast Physics. ON by default: ExportScene classifies the worn garments once and, only when a
     // supportive bra is detected confidently, hands a derived supported-breast profile to AddPhysics. OFF skips

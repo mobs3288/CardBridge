@@ -1,7 +1,7 @@
 #include "export/GarmentSway.h"
 
 #include "assemble/Scene.h"
-#include "export/PmxPhysics.h"   // PhysicsChainBones, PmxRotationFromYAxis
+#include "export/PmxPhysics.h"   // PhysicsChainBones, PmxRotationFromYAxis, ApplyLegFollowToBone
 #include "pmx/BoneAliases.h"
 
 #include <algorithm>
@@ -15,16 +15,19 @@
 
 namespace cardbridge::exporter {
 
-// How much of a hem vertex's skin share moves into the sway bone at the very bottom of the garment
-// (ramped to zero at the sway line, so the seam between swaying and rigid cloth has no crease).
+// How many links the synthesized chain has from the sway line to the hem: cloth bends along its
+// height, a single hinge only swings it rigidly.
+static constexpr int kSwayLinks = 3;
+// How much of a hem vertex's skin share moves into the sway chain at the very bottom (ramped to
+// zero at the sway line, so the seam between swaying and rigid cloth has no crease).
 static constexpr float kSwayMix = 0.45f;
 // The sway line: the garment sways below this fraction of its own height, so a jacket's hem moves
 // and its shoulders do not.
 static constexpr float kSwayLine = 0.55f;
-// The joint's envelope, radians: symmetric budgets except the twist axis (tight) and the fold axis,
+// Per-link envelope, radians: symmetric budgets except the twist axis (tight) and the fold axis,
 // which is a one-sided zero stop on the gravity side - the garment can kick outward, never droop.
-static constexpr float kSwayFlex = 0.18f;
-static constexpr float kSwayTwist = 0.08f;
+static constexpr float kSwayFlex = 0.15f;
+static constexpr float kSwayTwist = 0.06f;
 // The hold spring: soft enough to slosh (MMD's 120 Hz solver stays clean), sized from the link's
 // own inertia below.
 static constexpr float kSwayOmega = 5.0f;
@@ -41,9 +44,9 @@ static Vec3 cross3(Vec3 a, Vec3 b) { return {a.y * b.z - a.z * b.y, a.z * b.x - 
 static float dot3(Vec3 a, Vec3 b) { return a.x * b.x + a.y * b.y + a.z * b.z; }
 static float clampF(float v, float lo, float hi) { return std::min(hi, std::max(lo, v)); }
 
-// A limb bone (arm, leg, neck, head...): cloth skinned to it belongs to that limb, not to the torso the
-// sway bone hangs from. The semantic identity comes from the shared alias registry, so this covers every
-// rig the rest of the pipeline understands, not just the Koikatsu names.
+// A limb bone (arm, leg, neck, head...): cloth skinned to it belongs to that limb, not to the torso
+// the sway chain hangs from. The semantic identity comes from the shared alias registry, and a
+// bone inherits limb-ness from its ancestors (cf_s_arm01 sits under cf_j_arm00).
 static bool IsLimbBone(const std::string& name) {
     const pmx::BoneIdentity id = pmx::IdentifyBone(name);
     if (!id.valid) return false;
@@ -66,13 +69,13 @@ namespace {
 
 struct PartSway {
     const assemble::ScenePart* part = nullptr;
-    int anchorBone = -1;   // the body bone holding the garment's upper half
-    Vec3 pivot;            // scene units
-    Vec3 bendDir = {0, -1, 0};   // unit, pivot -> lower centroid
-    float reach = 0.1f;    // pivot -> lower centroid, scene units
-    float pivotY = 0;      // the sway line height, scene units
-    float minY = 0;        // the garment's lowest point, scene units
+    int anchorBone = -1;             // the body bone holding the garment's upper half
+    float pivotY = 0;               // the sway line height, scene units
+    float minY = 0;                 // the garment's lowest point, scene units
+    Vec3 pivot;                    // scene units
     size_t lowerVerts = 0;
+    std::vector<Vec3> linkPos;      // per link: its head, scene units (descending)
+    std::vector<float> linkLen;     // per link: head to the next head (the last one to the hem)
 };
 
 } // namespace
@@ -85,15 +88,17 @@ void AddGarmentSway(const assemble::Scene& scene, pmx::Model& model, float scale
         for (int b : PhysicsChainBones(scene, ch)) chained.insert(b);
     }
     std::vector<char> limb(scene.bones.size(), 0);
-    for (size_t i = 0; i < scene.bones.size(); ++i) limb[i] = IsLimbBone(scene.bones[i].name) ? 1 : 0;
+    for (size_t i = 0; i < scene.bones.size(); ++i)
+        // A bone is limb when it or any ancestor is one: the alias registry knows cf_j_arm00, and
+        // cf_s_arm01 sits three levels under it - matching exact names alone would miss it.
+        for (int b = static_cast<int>(i); b >= 0 && static_cast<size_t>(b) < scene.bones.size(); b = scene.bones[static_cast<size_t>(b)].parent)
+            if (IsLimbBone(scene.bones[static_cast<size_t>(b)].name)) { limb[i] = 1; break; }
 
     std::vector<PartSway> wanted;
     for (const auto& part : scene.parts) {
         if (!part.includeInExport || !part.garment) continue;
-        if (part.id.rfind("outfit", 0) != 0) continue;
-        // Tight garments do not hang: gloves, socks and both shoe layers wrap the limb.
-        const std::string& id = part.id;
-        if (id.find("glove") != std::string::npos || id.find("sock") != std::string::npos || id.find("shoe") != std::string::npos) continue;
+        // Nothing is decided by the slot's name: a mod can wear a long coat in the socks slot (it happened),
+        // so what hangs is judged from the cloth itself - its geometry and the bones that move it.
 
         float minY = 1e30f, maxY = -1e30f;
         bool chainedPart = false;
@@ -117,26 +122,35 @@ void AddGarmentSway(const assemble::Scene& scene, pmx::Model& model, float scale
         const float pivotY = minY + kSwayLine * extent;
 
         std::map<int, float> upperWeight;
-        Vec3 lowerSum{};
-        Vec3 bandSum{};
+        Vec3 lowerSum{}, bandSum{};
         size_t lowerCount = 0, bandCount = 0;
+        std::vector<Vec3> lowerPos;
         for (int mi : part.meshes) {
             for (const auto& v : scene.meshes[static_cast<size_t>(mi)].vertices) {
                 float wsum = 0.0f;
-                for (int k = 0; k < 4; ++k) if (v.weight[k] > 0.0f) wsum += v.weight[k];
+                int dom = 0;
+                for (int k = 0; k < 4; ++k) {
+                    if (v.weight[k] <= 0.0f) continue;
+                    wsum += v.weight[k];
+                    if (v.weight[k] > v.weight[dom]) dom = k;
+                }
                 if (wsum <= 0.0f) continue;
                 if (v.pos.y >= pivotY) {
                     for (int k = 0; k < 4; ++k)
                         if (v.weight[k] > 0.0f && static_cast<size_t>(v.bone[k]) < limb.size() && !limb[v.bone[k]])
                             upperWeight[v.bone[k]] += v.weight[k];
                 } else {
+                    // Only cloth that hangs from the torso counts: a real sock is dominated by its leg
+                    // (a limb, skipped), a jacket worn in the socks slot is dominated by the torso.
+                    if (static_cast<size_t>(v.bone[dom]) < limb.size() && limb[v.bone[dom]]) continue;
                     lowerSum = lowerSum + v.pos;
+                    lowerPos.push_back(v.pos);
                     ++lowerCount;
                     if (v.pos.y >= pivotY - 0.1f * extent) { bandSum = bandSum + v.pos; ++bandCount; }
                 }
             }
         }
-        if (lowerCount < 80) continue;   // too little cloth below the line to be worth a bone
+        if (lowerCount < 80) continue;   // too little cloth below the line to be worth a chain
         int anchor = -1;
         float bestW = 0.0f;
         for (const auto& [b, w] : upperWeight) if (w > bestW) { bestW = w; anchor = b; }
@@ -151,32 +165,24 @@ void AddGarmentSway(const assemble::Scene& scene, pmx::Model& model, float scale
         const Vec3 lowerC = lowerSum * (1.0f / static_cast<float>(lowerCount));
         const Vec3 bandC = bandCount > 0 ? bandSum * (1.0f / static_cast<float>(bandCount)) : lowerC;
         ps.pivot = {bandC.x, pivotY, bandC.z};
-        const Vec3 d = {lowerC.x - ps.pivot.x, lowerC.y - ps.pivot.y, lowerC.z - ps.pivot.z};
-        ps.bendDir = normalizeSafe(d, {0, -1, 0});
-        ps.reach = std::max(lengthOf(d), 0.05f);
-        wanted.push_back(ps);
+        // The chain runs straight down from the sway line; the length is the cloth's own drop.
+        const float drop = pivotY - minY;
+        for (int k = 0; k < kSwayLinks; ++k) {
+            const float top = pivotY - drop * static_cast<float>(k) / kSwayLinks;
+            const float bottom = pivotY - drop * static_cast<float>(k + 1) / kSwayLinks;
+            ps.linkPos.push_back({ps.pivot.x, top, ps.pivot.z});
+            ps.linkLen.push_back(std::max(top - bottom, 0.01f));
+        }
+        wanted.push_back(std::move(ps));
     }
     if (wanted.empty()) return;
 
     for (const auto& ps : wanted) {
         const Vec3 pivot = ps.pivot * scale;
-        const float reach = ps.reach * scale;
-        const float radius = clampF(reach * 0.3f, 0.02f * scale, 0.3f * scale);
+        const float drop = (ps.pivotY - ps.minY) * scale;
+        const float radius = clampF(drop * 0.15f, 0.02f * scale, 0.3f * scale);
 
-        pmx::Bone nb;
-        nb.name = ps.part->id + " sway";
-        nb.nameEn = nb.name;
-        nb.position = pivot;
-        nb.parent = ps.anchorBone;   // childed at the body bone holding the upper half, at the sway line
-        nb.flags = 0x0006;           // rotatable, translatable: solved with the skeleton, never shown or operable
-        nb.tailBone = -1;
-        nb.tailOffset = {0, 0, 0};
-        const int swayBone = static_cast<int>(model.bones.size());
-        model.bones.push_back(std::move(nb));
-
-        // A kinematic anchor welded to the body bone at the pivot (like a hair chain's root body), plus one
-        // dynamic body on the sway bone. Both in group 1 with an empty mask: the sway never shoves anything,
-        // it answers only to its own joint spring.
+        // The kinematic anchor on the torso bone at the sway line, welded to link 0 (translation rigid).
         pmx::RigidBody anchor;
         anchor.name = ps.part->id + " sway anchor";
         anchor.nameEn = anchor.name;
@@ -184,7 +190,7 @@ void AddGarmentSway(const assemble::Scene& scene, pmx::Model& model, float scale
         anchor.group = 1;
         anchor.mask = 0;
         anchor.mode = 0;
-        anchor.shape = 0;   // sphere
+        anchor.shape = 0;
         anchor.size = {radius * 1.5f, 0, 0};
         anchor.position = pivot;
         anchor.mass = 1.0f;
@@ -192,36 +198,57 @@ void AddGarmentSway(const assemble::Scene& scene, pmx::Model& model, float scale
         const int anchorBody = static_cast<int>(model.rigidBodies.size());
         model.rigidBodies.push_back(std::move(anchor));
 
-        pmx::RigidBody rb;
-        rb.name = ps.part->id + " sway";
-        rb.nameEn = rb.name;
-        rb.bone = swayBone;
-        rb.group = 1;
-        rb.mask = 0;
-        rb.mode = 1;
-        const float cyl = std::max(0.0f, reach - 2.0f * radius);
-        rb.shape = cyl > 1e-5f ? 2 : 0;
-        rb.size = {radius, rb.shape == 2 ? cyl : 0.0f, 0};
-        rb.position = pivot + ps.bendDir * (reach * 0.5f);
-        if (rb.shape == 2) rb.rotation = PmxRotationFromYAxis(ps.bendDir);
-        rb.mass = kSwayMass;
-        rb.moveDamping = rb.rotDamping = kSwayDamping;
-        rb.friction = 0.0f;
-        const int swayBody = static_cast<int>(model.rigidBodies.size());
-        const Vec3 bodyRotation = rb.rotation;
-        model.rigidBodies.push_back(std::move(rb));
+        std::vector<int> swayBone(kSwayLinks, -1);
+        std::vector<int> swayBody(kSwayLinks, -1);
+        int prevBone = ps.anchorBone;
+        for (int k = 0; k < kSwayLinks; ++k) {
+            pmx::Bone nb;
+            nb.name = ps.part->id + " sway " + std::to_string(k);
+            nb.nameEn = nb.name;
+            nb.position = ps.linkPos[static_cast<size_t>(k)] * scale;
+            nb.parent = prevBone;   // link 0 childed at the torso bone holding the upper half
+            nb.flags = 0x0006;      // rotatable, translatable: solved with the skeleton, never shown
+            nb.tailBone = -1;
+            nb.tailOffset = {0, 0, 0};
+            const std::string linkName = nb.name;
+            swayBone[k] = static_cast<int>(model.bones.size());
+            prevBone = swayBone[k];
+            const Vec3 head = nb.position;
+            model.bones.push_back(std::move(nb));
 
-        pmx::Joint j;
-        j.name = ps.part->id + " sway";
-        j.nameEn = j.name;
-        j.bodyA = anchorBody;
-        j.bodyB = swayBody;
-        j.position = pivot;
-        j.rotation = bodyRotation;
-        j.moveLower = {0, 0, 0};
-        j.moveUpper = {0, 0, 0};
-        {
-            const Vec3 seg = ps.bendDir;
+            // One capsule per link along the chain, in group 1 with an empty mask: the chain answers
+            // only to its own joint springs, it never shoves anything.
+            pmx::RigidBody rb;
+            rb.name = linkName;
+            rb.nameEn = rb.name;
+            rb.bone = swayBone[k];
+            rb.group = 1;
+            rb.mask = 0;
+            rb.mode = 1;
+            const float len = ps.linkLen[static_cast<size_t>(k)] * scale;
+            const float cyl = std::max(0.0f, len - 2.0f * radius);
+            rb.shape = cyl > 1e-5f ? 2 : 0;
+            rb.size = {radius, rb.shape == 2 ? cyl : 0.0f, 0};
+            rb.position = head + Vec3{0, -len * 0.5f, 0};
+            if (rb.shape == 2) rb.rotation = PmxRotationFromYAxis({0, -1, 0});
+            rb.mass = kSwayMass;
+            rb.moveDamping = rb.rotDamping = kSwayDamping;
+            rb.friction = 0.0f;
+            swayBody[k] = static_cast<int>(model.rigidBodies.size());
+            model.rigidBodies.push_back(std::move(rb));
+        }
+
+        // One joint per link: link 0 to the anchor, then link k to link k-1.
+        for (int k = 0; k < kSwayLinks; ++k) {
+            pmx::Joint j;
+            j.name = ps.part->id + " sway " + std::to_string(k);
+            j.nameEn = j.name;
+            j.bodyA = k == 0 ? anchorBody : swayBody[static_cast<size_t>(k - 1)];
+            j.bodyB = swayBody[static_cast<size_t>(k)];
+            j.position = ps.linkPos[static_cast<size_t>(k)] * scale;
+            j.rotation = model.rigidBodies[static_cast<size_t>(j.bodyB)].rotation;
+            j.moveLower = j.moveUpper = {0, 0, 0};
+            const Vec3 seg = {0, -1, 0};
             const Vec3 g = {0, -1, 0};
             const Vec3 fold = normalizeSafe(cross3(seg, g), {1, 0, 0});
             Vec3 bfX, bfY, bfZ;
@@ -245,17 +272,22 @@ void AddGarmentSway(const assemble::Scene& scene, pmx::Model& model, float scale
             }
             j.rotLower = {lo[0], lo[1], lo[2]};
             j.rotUpper = {hi[0], hi[1], hi[2]};
-            const float inertia = kSwayMass * reach * reach + kSwayMass * radius * radius;
-            // A floor keeps a short link from becoming a free pendulum (its inertia alone is tiny); the cap keeps
-            // MMD's 120 Hz solver clean.
+            // The spring carries the links below this joint: their mass gives the swing rate.
+            const float arm = ps.linkLen[static_cast<size_t>(k)] * scale * static_cast<float>(kSwayLinks - k) * 0.5f;
+            const float inertia = kSwayMass * arm * arm + kSwayMass * radius * radius;
             const float bend = clampF(kSwayOmega * kSwayOmega * inertia, 1.0f, 2500.0f);
             j.springRot = {bend, bend, bend};
+            model.joints.push_back(std::move(j));
         }
-        model.joints.push_back(std::move(j));
 
-        // Re-weight: a hem vertex gives up a ramped share of every influence to the sway bone. The share is
-        // merged into an existing sway slot when the vertex already has one; a full four-influence vertex
-        // hands it back to its largest influence instead (the old garment-sway rule).
+        // The hem follows the thigh it hangs over (MMD's 付与), exactly like a skirt's chain root: posed
+        // legs carry the coat with them instead of passing through it. Link 0 is the chain's root.
+        const bool legFollow = ApplyLegFollowToBone(scene, model, swayBone[0], ps.pivot, ps.minY);
+
+        // Re-weight: a hem vertex gives up a ramped share of every influence to the link whose band it
+        // falls in. The share merges into an existing sway slot when the vertex already has one; a full
+        // four-influence vertex hands it back to its largest influence instead (the old garment rule).
+        const float band = std::max(ps.pivotY - ps.minY, 1e-5f) / kSwayLinks;
         for (int mi : ps.part->meshes) {
             const int base = (mi >= 0 && static_cast<size_t>(mi) < meshBase.size()) ? meshBase[static_cast<size_t>(mi)] : -1;
             if (base < 0) continue;
@@ -266,11 +298,13 @@ void AddGarmentSway(const assemble::Scene& scene, pmx::Model& model, float scale
                 const float t = clampF((ps.pivotY - y) / std::max(ps.pivotY - ps.minY, 1e-5f), 0.0f, 1.0f);
                 const float mix = kSwayMix * t;
                 if (mix <= 0.0f) continue;
+                const int link = std::min(kSwayLinks - 1, static_cast<int>(t * kSwayLinks));
+                const int target = swayBone[static_cast<size_t>(link)];
                 pmx::Vertex& v = model.vertices[static_cast<size_t>(base + static_cast<int>(vi))];
                 float share = 0.0f;
                 for (int k = 0; k < 4; ++k) {
                     if (v.weight[k] <= 0.0f) continue;
-                    // Limb influences stay with their limb: a sleeve hem must not be pulled by a chest-anchored sway.
+                    // Limb influences stay with their limb: a sleeve hem must not be pulled by a torso chain.
                     if (static_cast<size_t>(v.bone[k]) < limb.size() && limb[v.bone[k]]) continue;
                     const float s = v.weight[k] * mix;
                     v.weight[k] -= s;
@@ -279,13 +313,13 @@ void AddGarmentSway(const assemble::Scene& scene, pmx::Model& model, float scale
                 if (share <= 0.0f) continue;
                 bool merged = false;
                 for (int k = 0; k < 4; ++k) {
-                    if (v.bone[k] == swayBone && v.weight[k] > 0.0f) { v.weight[k] += share; merged = true; break; }
+                    if (v.bone[k] == target && v.weight[k] > 0.0f) { v.weight[k] += share; merged = true; break; }
                 }
                 if (!merged) {
                     int free = -1;
                     for (int k = 0; k < 4; ++k) if (v.weight[k] <= 0.0f) { free = k; break; }
                     if (free >= 0) {
-                        v.bone[free] = swayBone;
+                        v.bone[free] = target;
                         v.weight[free] = share;
                     } else {
                         int best = 0;
@@ -297,9 +331,9 @@ void AddGarmentSway(const assemble::Scene& scene, pmx::Model& model, float scale
         }
 
         if (std::getenv("CARDBRIDGE_DEBUG_SWAY"))
-            std::fprintf(stderr, "sway: %s anchor=%s pivot=(%.3f %.3f %.3f) reach=%.3f verts=%zu\n", ps.part->id.c_str(),
+            std::fprintf(stderr, "sway: %s anchor=%s pivot=(%.3f %.3f %.3f) links=%d drop=%.3f verts=%zu legFollow=%d\n", ps.part->id.c_str(),
                          scene.bones[static_cast<size_t>(ps.anchorBone)].name.c_str(),
-                         ps.pivot.x, ps.pivot.y, ps.pivot.z, ps.reach, ps.lowerVerts);
+                         ps.pivot.x, ps.pivot.y, ps.pivot.z, kSwayLinks, ps.pivotY - ps.minY, ps.lowerVerts, legFollow ? 1 : 0);
     }
 }
 

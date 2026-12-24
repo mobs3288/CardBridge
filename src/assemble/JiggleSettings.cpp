@@ -15,7 +15,7 @@ constexpr float kBaseDisplacement[3] = {0.060f, 0.045f, 0.055f};
 // The widest turn of a PMX joint in the reference hand-made models' terms: the bust hangs far, the butt less. The PMX axes
 // are the joint's own: X is the forward / back flop, Z the sideways sway, Y the twist about the bone (kept small).
 constexpr float kBustJointRange = 0.60f;
-constexpr float kButtJointRange = 0.34f;
+constexpr float kButtJointRange = 0.50f;   // just under the bust: the butt is the same soft tissue, and 0.34 was barely visible
 constexpr float kTwistShare = 0.20f;
 constexpr float kSwayShare = 0.90f;
 

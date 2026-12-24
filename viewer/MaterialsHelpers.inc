@@ -635,7 +635,7 @@ void ResetTweak(int id) {
     if (id == kNippleIn) g.tw.nippleInside = false;
     else if (id == kAPose) g.aPose = true;
     else if (id == kJiggleBust) g.jiggleBust = true;
-    else if (id == kJiggleButt) g.jiggleButt = false;   // reset to the new default (butt jiggle off)
+    else if (id == kJiggleButt) g.jiggleButt = true;   // reset to the default (butt jiggle on)
     else if (id == kBraAwarePhysics) g.braAwarePhysics = true;   // default ON
     else if (id == kAutoCloth) g.autoCloth = false;
     else if (id == kOriginalGarment) g.originalGarment = true;

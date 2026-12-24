@@ -3772,7 +3772,7 @@ void unitTests() {
         CHECK(pmxPhysicsFindings(broken).size() >= 3);
     });
 
-    test("garment sway: an unchained hanging garment gets one sway bone, a pendulum joint and ramped hem weights; limbs keep theirs", [] {
+    test("garment sway: a hanging garment gets one sway bone, a pendulum joint and ramped hem weights whatever slot it wears; limbs keep theirs", [] {
         assemble::Scene s;
         s.bones.push_back({"cf_s_spine03", -1, {0, 1.2f, 0}, "rig"});
         s.bones.push_back({"cf_s_waist02", 0, {0, 1.0f, 0}, "rig"});
@@ -3790,7 +3790,7 @@ void unitTests() {
         for (int i = 0; i < 60; ++i) addV(0.30f, 1.02f, 2);             // sleeve: the arm
         s.meshes.push_back(mesh);
         assemble::ScenePart part;
-        part.id = "outfit0.top";
+        part.id = "outfit0.sock";   // a mod can wear a long coat in the socks slot: the slot name decides nothing
         part.garment = true;
         part.meshes = {0};
         s.parts.push_back(part);
@@ -3807,26 +3807,30 @@ void unitTests() {
         };
         pmx::Model m = buildModel();
         exporter::AddGarmentSway(s, m, 1.0f, {0});
-        CHECK(m.bones.size() == 4);
+        CHECK(m.bones.size() == 6);   // three links
         CHECK(m.bones[3].parent == 0);   // anchored to the torso bone, not the arm
+        CHECK(m.bones[4].parent == 3 && m.bones[5].parent == 4);   // a chain, not three plates
         CHECK(m.bones[3].flags == 0x0006);
-        CHECK(m.rigidBodies.size() == 2);
+        CHECK(m.rigidBodies.size() == 4);   // the anchor + one body per link
         CHECK(m.rigidBodies[0].mode == 0 && m.rigidBodies[0].bone == 0);
-        CHECK(m.rigidBodies[1].mode == 1 && m.rigidBodies[1].bone == 3 && m.rigidBodies[1].group == 1 && m.rigidBodies[1].mask == 0);
-        CHECK(m.joints.size() == 1);
-        CHECK(m.joints[0].bodyA == 0 && m.joints[0].bodyB == 1);
-        CHECK(m.joints[0].moveLower.x == 0.0f && m.joints[0].moveUpper.x == 0.0f);   // translation rigid
-        const float lo[3] = {m.joints[0].rotLower.x, m.joints[0].rotLower.y, m.joints[0].rotLower.z};
-        const float hi[3] = {m.joints[0].rotUpper.x, m.joints[0].rotUpper.y, m.joints[0].rotUpper.z};
-        int pinned = 0;
-        for (int a = 0; a < 3; ++a) if ((lo[a] == 0.0f && hi[a] > 0.0f) || (hi[a] == 0.0f && lo[a] < 0.0f)) ++pinned;
-        CHECK(pinned == 1);   // the fold axis is a one-sided zero stop on the gravity side
+        for (int k = 0; k < 3; ++k) CHECK(m.rigidBodies[static_cast<size_t>(k + 1)].mode == 1 && m.rigidBodies[static_cast<size_t>(k + 1)].bone == 3 + k && m.rigidBodies[static_cast<size_t>(k + 1)].group == 1 && m.rigidBodies[static_cast<size_t>(k + 1)].mask == 0);
+        CHECK(m.joints.size() == 3);
+        for (int k = 0; k < 3; ++k) {
+            CHECK(m.joints[static_cast<size_t>(k)].bodyA == (k == 0 ? 0 : k));
+            CHECK(m.joints[static_cast<size_t>(k)].bodyB == k + 1);
+            CHECK(m.joints[static_cast<size_t>(k)].moveLower.x == 0.0f && m.joints[static_cast<size_t>(k)].moveUpper.x == 0.0f);   // translation rigid
+            const float lo[3] = {m.joints[static_cast<size_t>(k)].rotLower.x, m.joints[static_cast<size_t>(k)].rotLower.y, m.joints[static_cast<size_t>(k)].rotLower.z};
+            const float hi[3] = {m.joints[static_cast<size_t>(k)].rotUpper.x, m.joints[static_cast<size_t>(k)].rotUpper.y, m.joints[static_cast<size_t>(k)].rotUpper.z};
+            int pinned = 0;
+            for (int a = 0; a < 3; ++a) if ((lo[a] == 0.0f && hi[a] > 0.0f) || (hi[a] == 0.0f && lo[a] < 0.0f)) ++pinned;
+            CHECK(pinned == 1);   // the fold axis is a one-sided zero stop on the gravity side
+        }
         float hemSway = 0, sleeveSway = 0;
         for (size_t i = 8; i < 108; ++i) {
             float sum = 0;
             for (int k = 0; k < 4; ++k) {
                 sum += m.vertices[i].weight[k];
-                if (m.vertices[i].bone[k] == 3) hemSway += m.vertices[i].weight[k];
+                if (m.vertices[i].bone[k] >= 3) hemSway += m.vertices[i].weight[k];
             }
             CHECK(std::fabs(sum - 1.0f) < 1e-4f);   // the share moves, the total does not
         }
@@ -3835,7 +3839,7 @@ void unitTests() {
             float sum = 0;
             for (int k = 0; k < 4; ++k) {
                 sum += m.vertices[i].weight[k];
-                if (m.vertices[i].bone[k] == 3) sleeveSway += m.vertices[i].weight[k];
+                if (m.vertices[i].bone[k] >= 3) sleeveSway += m.vertices[i].weight[k];
             }
             CHECK(std::fabs(sum - 1.0f) < 1e-4f);
         }
@@ -3963,7 +3967,7 @@ void unitTests() {
             CHECK(count(s, true, true, natural).rigidBodies.size() == 3); // on: anchor + chain bodies
             CHECK(count(s, false, true, natural).rigidBodies.size() == 3); // independent of the boobs switch
             const pmx::Model butt = count(s, true, true, natural);
-            CHECK(butt.joints[1].rotUpper.x > 0.0f && butt.joints[1].rotUpper.x <= 0.34f);   // the butt's envelope is smaller than the bust's
+            CHECK(butt.joints[1].rotUpper.x > 0.0f && butt.joints[1].rotUpper.x < assemble::JiggleJointRange(natural, true, 0));   // the butt's envelope is smaller than the bust's
         }
     });
 

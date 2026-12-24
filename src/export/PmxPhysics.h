@@ -46,12 +46,18 @@ constexpr uint8_t kPmxGroupHairCollider = 14;
 // nullptr the function follows exactly the same path as before this parameter existed - no extra bodies, joints or
 // changed numbers anywhere. Garment-aware exports pass the derived supported-breast profile here; the profile itself
 // is a copy (see assemble/BraPhysicsProfile.h), never a mutation of `jiggle`.
-void AddPhysics(const assemble::Scene& scene, pmx::Model& model, float scale, bool jiggleBust = true, bool jiggleButt = false,
+void AddPhysics(const assemble::Scene& scene, pmx::Model& model, float scale, bool jiggleBust = true, bool jiggleButt = true,
                 const assemble::JiggleSettings& jiggle = {}, const assemble::JiggleSettings* bustOverride = nullptr);
 
 // Garment chains — skirts, capes, kimono panels, skirt hems — may follow the thighs through an append bone (MikuMikuDance's 付与).
 // The append rate is deliberately kept at the v0.2.1-alpha release value (kLegFollow = 0.75f), which the author approved of.
 void AddLegFollow(const assemble::Scene& scene, pmx::Model& model);
+
+// Applies MMD's 付与 leg-follow to one hanging garment bone (the rule AddLegFollow applies to a garment chain's root):
+// the bone follows the thigh it hangs over, by how far in front of it and between the legs it sits. `rootPos` is the
+// bone's position and `lowestY` the garment's lowest point, both in scene units. Returns true when the bone was made
+// to follow a thigh.
+bool ApplyLegFollowToBone(const assemble::Scene& scene, pmx::Model& model, int bone, Vec3 rootPos, float lowestY);
 
 // The bones of a chain that get a rigid body: the chain's valid bones without its stubs. A stub is a leaf node that points back up the chain
 // (the skirts' cf_j_sk_xx_05_end sits above its parent): a body spanning to it would stand on its joint upside down and flip over in

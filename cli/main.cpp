@@ -1085,7 +1085,7 @@ int cmdConvert(const Args& a) {
         // Settle the body's own jiggle (breast and, when on, hips) under gravity, so the exported and previewed pose shows the
         // bust as it hangs in the game instead of pulled straight out of the chest; the game draw's live sim settles again
         // from there in the viewer / MMD. CARDBRIDGE_NO_SETTLE keeps the rest pose.
-        const bool settleBust = !a.has("no-jiggle-bust"), settleButt = a.has("jiggle-butt");   // butt jiggle off by default (the card's butt sway reads as a vibrating skirt)
+        const bool settleBust = !a.has("no-jiggle-bust"), settleButt = !a.has("no-jiggle-butt");   // both on by default
         const float bustSize = ao.bodyShape.size() > 4 ? ao.bodyShape[4] : 0.5f;
         const float settleSag = a.opt.count("sag") ? static_cast<float>(std::atof(a.get("sag").c_str()))
                                                      : assemble::CardSagDefault(scene, bustSize);
@@ -1292,7 +1292,7 @@ int cmdConvert(const Args& a) {
     eo.bodyTransferJson = transferJson;
     eo.physics = !a.has("no-physics");
     eo.jiggleBust = !a.has("no-jiggle-bust");          // default on
-    eo.jiggleButt = a.has("jiggle-butt");             // default off: the card's butt sway reads as the skirt vibrating
+    eo.jiggleButt = !a.has("no-jiggle-butt");          // on by default
     eo.braAwarePhysics = !a.has("no-bra-physics") && !std::getenv("CARDBRIDGE_NO_BRA_PHYSICS");   // ON by default
     eo.jiggle = jiggle;
     eo.mmdNames = !a.has("no-mmd-names");
