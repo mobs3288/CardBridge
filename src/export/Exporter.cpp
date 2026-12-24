@@ -11,6 +11,7 @@
 #include "export/BoneLabels.h"
 #include "export/FaceMorphs.h"
 #include "export/MmdNames.h"
+#include "export/GarmentSway.h"
 #include "export/PmxIk.h"
 #include "export/PmxPhysics.h"
 #include "export/Preview.h"
@@ -1232,6 +1233,7 @@ ExportResult ExportSceneImpl(const assemble::Scene& scene, const card::Card& car
         if (opt.physics)
             AddPhysics(scene, model, opt.scale, opt.jiggleBust, opt.jiggleButt, opt.jiggle,
                        supported ? &braSettings : nullptr);
+        if (opt.physics) AddGarmentSway(scene, model, opt.scale, meshBase);
         if (supported) log("bra-aware physics: supportive bra detected; supported breast profile applied");
     }
     std::vector<int> ikBones = AddIk(scene, model, opt.scale, !opt.mmdNames);   // MMD names: no arm IK, it would pin the arm to the rest pose against a motion's FK keys

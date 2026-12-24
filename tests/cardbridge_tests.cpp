@@ -44,7 +44,8 @@
 #include "export/AdapterSelect.h"
 #include "export/BoneLabels.h"
 #include "export/FaceMorphs.h"
-#include "export/Exporter.h"         
+#include "export/Exporter.h"
+#include "export/GarmentSway.h"         
 #include "export/GpuView.h"
 #include "export/ColourGrade.h"
 #include "export/MorphCatalog.h"
@@ -3769,6 +3770,85 @@ void unitTests() {
         broken.bodies[1].mode = 1;
         broken.joints[0].b = 99;
         CHECK(pmxPhysicsFindings(broken).size() >= 3);
+    });
+
+    test("garment sway: an unchained hanging garment gets one sway bone, a pendulum joint and ramped hem weights; limbs keep theirs", [] {
+        assemble::Scene s;
+        s.bones.push_back({"cf_s_spine03", -1, {0, 1.2f, 0}, "rig"});
+        s.bones.push_back({"cf_s_waist02", 0, {0, 1.0f, 0}, "rig"});
+        s.bones.push_back({"cf_j_arm00_L", 0, {0.3f, 1.1f, 0}, "rig"});
+        assemble::SceneMesh mesh;
+        auto addV = [&](float x, float y, int bone) {
+            assemble::SceneVertex v;
+            v.pos = {x, y, 0};
+            v.bone[0] = bone;
+            v.weight[0] = 1.0f;
+            mesh.vertices.push_back(v);
+        };
+        for (int i = 0; i < 8; ++i) addV(0.0f, 1.22f + 0.01f * i, 0);   // upper: the torso holds it
+        for (int i = 0; i < 100; ++i) addV(0.10f * (i % 5), 1.0f + 0.001f * i, 1);   // hem: the waist
+        for (int i = 0; i < 60; ++i) addV(0.30f, 1.02f, 2);             // sleeve: the arm
+        s.meshes.push_back(mesh);
+        assemble::ScenePart part;
+        part.id = "outfit0.top";
+        part.garment = true;
+        part.meshes = {0};
+        s.parts.push_back(part);
+        auto buildModel = [&] {
+            pmx::Model m;
+            for (const auto& b : s.bones) { pmx::Bone pb; pb.name = b.name; pb.parent = b.parent; pb.position = b.pos; m.bones.push_back(pb); }
+            for (const auto& v : mesh.vertices) {
+                pmx::Vertex pv;
+                pv.position = v.pos;
+                for (int k = 0; k < 4; ++k) { pv.bone[k] = v.bone[k]; pv.weight[k] = v.weight[k]; }
+                m.vertices.push_back(pv);
+            }
+            return m;
+        };
+        pmx::Model m = buildModel();
+        exporter::AddGarmentSway(s, m, 1.0f, {0});
+        CHECK(m.bones.size() == 4);
+        CHECK(m.bones[3].parent == 0);   // anchored to the torso bone, not the arm
+        CHECK(m.bones[3].flags == 0x0006);
+        CHECK(m.rigidBodies.size() == 2);
+        CHECK(m.rigidBodies[0].mode == 0 && m.rigidBodies[0].bone == 0);
+        CHECK(m.rigidBodies[1].mode == 1 && m.rigidBodies[1].bone == 3 && m.rigidBodies[1].group == 1 && m.rigidBodies[1].mask == 0);
+        CHECK(m.joints.size() == 1);
+        CHECK(m.joints[0].bodyA == 0 && m.joints[0].bodyB == 1);
+        CHECK(m.joints[0].moveLower.x == 0.0f && m.joints[0].moveUpper.x == 0.0f);   // translation rigid
+        const float lo[3] = {m.joints[0].rotLower.x, m.joints[0].rotLower.y, m.joints[0].rotLower.z};
+        const float hi[3] = {m.joints[0].rotUpper.x, m.joints[0].rotUpper.y, m.joints[0].rotUpper.z};
+        int pinned = 0;
+        for (int a = 0; a < 3; ++a) if ((lo[a] == 0.0f && hi[a] > 0.0f) || (hi[a] == 0.0f && lo[a] < 0.0f)) ++pinned;
+        CHECK(pinned == 1);   // the fold axis is a one-sided zero stop on the gravity side
+        float hemSway = 0, sleeveSway = 0;
+        for (size_t i = 8; i < 108; ++i) {
+            float sum = 0;
+            for (int k = 0; k < 4; ++k) {
+                sum += m.vertices[i].weight[k];
+                if (m.vertices[i].bone[k] == 3) hemSway += m.vertices[i].weight[k];
+            }
+            CHECK(std::fabs(sum - 1.0f) < 1e-4f);   // the share moves, the total does not
+        }
+        CHECK(hemSway > 0.0f);
+        for (size_t i = 108; i < 168; ++i) {
+            float sum = 0;
+            for (int k = 0; k < 4; ++k) {
+                sum += m.vertices[i].weight[k];
+                if (m.vertices[i].bone[k] == 3) sleeveSway += m.vertices[i].weight[k];
+            }
+            CHECK(std::fabs(sum - 1.0f) < 1e-4f);
+        }
+        CHECK(sleeveSway == 0.0f);   // a sleeve stays with its arm
+        for (size_t i = 0; i < 8; ++i) CHECK(m.vertices[i].weight[0] == 1.0f);   // above the sway line nothing changed
+        // a garment the game already chains gets nothing from this pass
+        assemble::SceneChain ch;
+        ch.name = "skirt";
+        ch.bones = {1, 2};
+        s.chains.push_back(ch);
+        pmx::Model m2 = buildModel();
+        exporter::AddGarmentSway(s, m2, 1.0f, {0});
+        CHECK(m2.bones.size() == 3 && m2.rigidBodies.empty() && m2.joints.empty());
     });
 
     test("physics: the distribution curves reach the joints (stiff where a ponytail is tied, free toward its tip)", [] {

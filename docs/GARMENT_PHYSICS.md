@@ -4,6 +4,22 @@
 chains export no physics bodies or joints at all — the skirt is skinned to the authored bones exactly as the card authors it.
 This document is kept as the design log for the record.
 
+## Update 13 — conservative sway for garments the game left rigid
+
+`src/export/GarmentSway.cpp` (the "Conservative sway" option chosen by the author): every exported outfit
+garment part with NO DynamicBone chain of its own (the game only chains skirts, capes and hair, so
+jackets, coats and ponchos were rigid) gets one `sway` bone childed to the torso bone holding its upper
+half, at the sway line (55% of the part's own height). Hem vertices below that line give up a ramped share
+of their skin weights (`kSwayMix` 0.45 at the very bottom, zero at the line) to it, never from limb bones
+(the alias registry decides what is a limb, so sleeves stay with the arms and a chest-anchored sway never
+pulls a wrist). Physics: one kinematic anchor body on the torso bone at the pivot, one dynamic capsule on
+the sway bone, one 6-DOF spring joint with translation rigid, the fold axis a one-sided zero stop on the
+gravity side (the authored drape is the rest pose at every frame), the twist axis tight (±0.08), the third
+axis symmetric (±0.18), and a soft hold spring with a small floor so a short link is not a free pendulum.
+Nothing is added to a part that already has a chain, and the rest pose is unchanged by construction (the
+sway bone sits at the same place as its parent until physics moves it). The viewer shows the plain drape;
+the motion is MMD-side, like every other chain.
+
 ## Update 12 — secondary-motion sway bones: physics that follows the skirt bone, not gravity
 
 `(67)` implements the author's request — "preserve this (the exact viewer drape) and just apply the physics to it…

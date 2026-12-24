@@ -112,6 +112,7 @@ add_library(cardbridge_core STATIC
     src/assemble/BraPhysicsProfile.cpp
     src/export/BoneLabels.cpp
     src/export/PmxPhysics.cpp
+    src/export/GarmentSway.cpp
     src/export/PmxIk.cpp
     src/export/FaceMorphs.cpp
     src/export/MmdNames.cpp
