@@ -308,8 +308,14 @@ struct Machine {
 } // namespace
 
 bool RunSm4(const Sm4Program& prog, Sm4Io& io, std::string* why) {
-    static thread_local std::vector<uint32_t> buffer;
-    Machine m{prog, io, buffer, why};
+    // Reused per thread (the interpreter runs once per pixel), held behind a thread_local POINTER on purpose:
+    // MinGW-w64's thread-exit cleanup runs the destructors of thread_local objects against already-freed
+    // TLS storage (mingw-w64 bug 727), which crashed worker threads with heap corruption (0xC0000374) on
+    // some cards. A pointer's destructor is trivial, so nothing runs at thread exit; the buffer is leaked
+    // once per thread (a few KB), which is the standard workaround for that runtime bug.
+    static thread_local std::vector<uint32_t>* buffer = nullptr;
+    if (!buffer) buffer = new std::vector<uint32_t>();
+    Machine m{prog, io, *buffer, why};
     return m.Run();
 }
 
