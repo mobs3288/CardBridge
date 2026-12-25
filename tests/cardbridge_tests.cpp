@@ -6364,15 +6364,15 @@ void unitTests() {
             CHECK(mo != nullptr);
             if (mo) CHECK(mo->panel == e.panel);
         }
-        // the source identifier survives as the English name; the fallback morphs' original names survive too
+        // both name fields carry the readable name (the source identifier only survives in the rename log)
         const pmx::Morph* serious = findMorph("Brow Serious Open");
         const pmx::Morph* unk = findMorph("Unknown Brow Morph 01");
         const pmx::Morph* unkShape = findMorph("Unknown Brow Shape 01");
         const pmx::Morph* unkTwin = findMorph("Unknown Brow Shape 02");
-        CHECK(serious && serious->nameEn == "Brow 5 open");
-        CHECK(unk && unk->nameEn == "Brow 9 open");
-        CHECK(unkShape && unkShape->nameEn == "cf_O_mayuge.mayuge.mayu00_gimoR_cl");
-        CHECK(unkTwin && unkTwin->nameEn == "cf_O_mayuge.mayuge.mayu00_gimoL_cl");
+        CHECK(serious && serious->nameEn == "Brow Serious Open");
+        CHECK(unk && unk->nameEn == "Unknown Brow Morph 01");
+        CHECK(unkShape && unkShape->nameEn == "Unknown Brow Shape 01");
+        CHECK(unkTwin && unkTwin->nameEn == "Unknown Brow Shape 02");
         CHECK(findMorph("Take off outfit0.bra") != nullptr);   // untouched
         CHECK(findMorph("not a shape at all") != nullptr);     // untouched
         {   // every name is unique, and no surviving facial morph name is a bare index

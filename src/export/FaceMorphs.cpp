@@ -233,7 +233,10 @@ size_t ApplySemanticNames(pmx::Model& model, const std::map<std::string, std::st
             if (!base.empty()) candidate = WithState(std::string(CategoryWord(panel)) + " " + base, stateWord == "open" ? "op" : "cl");
             const std::string finalName = candidate.empty() ? alloc.unknownName(panel, "Morph") : alloc.claim(candidate);
             if (renames) renames->emplace_back(m.name + " -> " + finalName);
-            m.nameEn = m.name;   // the source identifier (Brow 0 closed) survives as the English name
+            // Both name fields carry the readable name: "Eyes 0 closed" is the blink, and no tool
+            // that shows the English column should make the user decode it. The rename log keeps
+            // the source identifier when debugging.
+            m.nameEn = finalName;
             m.name = finalName;
             ++renamed;
             continue;
@@ -252,7 +255,7 @@ size_t ApplySemanticNames(pmx::Model& model, const std::map<std::string, std::st
         if (!base.empty()) candidate = WithState(std::string(CategoryWord(panel)) + " Shape " + base, kp.state);
         const std::string finalName = candidate.empty() ? alloc.unknownName(panel, "Shape") : alloc.claim(candidate);
         if (renames) renames->emplace_back(m.name + " -> " + finalName);
-        m.nameEn = m.name;
+        m.nameEn = finalName;
         m.name = finalName;
         ++renamed;
     }
