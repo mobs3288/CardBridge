@@ -374,6 +374,10 @@ Bytes RenderPreviewPng(const assemble::Scene& scene, const PreviewOptions& opt) 
                         if (tex) {
                             const auto& u0 = mesh.vertices[i0].uv; const auto& u1 = mesh.vertices[i1].uv; const auto& u2 = mesh.vertices[i2].uv;
                             float u = l0 * u0.x + l1 * u1.x + l2 * u2.x, v = l0 * u0.y + l1 * u1.y + l2 * u2.y;
+                            // Unity's _MainTex_ST (the eye-look controller's iris placement, MaterialEditor tiling), the same
+                            // transform the GPU fallback shader applies: without it the eye quad samples the whole iris atlas.
+                            const Vec4 st = assemble::MainTextureSt(mat);
+                            u = u * st.x + st.z; v = v * st.y + st.w;
                             u -= std::floor(u); v -= std::floor(v);
                             float tc[4];
                             SampleBilinear(*mp, lod, u, v, tc);
@@ -1099,6 +1103,10 @@ void RenderView(const assemble::Scene& scene, const ViewCamera& cam, int W, int 
                         if (mp && !diag && !wire) {
                             const auto& u0 = mesh.vertices[i0].uv; const auto& u1 = mesh.vertices[i1].uv; const auto& u2 = mesh.vertices[i2].uv;
                             float u = l0 * u0.x + l1 * u1.x + l2 * u2.x, v = l0 * u0.y + l1 * u1.y + l2 * u2.y;
+                            // Unity's _MainTex_ST (the eye-look controller's iris placement, MaterialEditor tiling), the same
+                            // transform the GPU fallback shader applies: without it the eye quad samples the whole iris atlas.
+                            const Vec4 st = assemble::MainTextureSt(mat);
+                            u = u * st.x + st.z; v = v * st.y + st.w;
                             u -= std::floor(u); v -= std::floor(v);
                             float tc[4];
                             SampleBilinear(*mp, lod, u, v, tc);
@@ -1896,6 +1904,7 @@ void BakeShaderTextures(assemble::Scene& scene, int maxSize, bool lit, std::stri
                     ramp.push_back(row);
                 }
                 mat.toon = std::move(ramp);
+                assemble::FlattenFaceSkinToon(mat);   // face stays flat-lit like the card; no N.L terminator patch across nose/mouth
             }
         }
 

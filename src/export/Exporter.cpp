@@ -298,7 +298,7 @@ MmdLook MmdMaterialLook(const assemble::Scene& scene, const assemble::SceneMater
     // The face skin is a white base mask in the card's MaterialEditor face texture; the game tints it with
     // the material's _Color (the body skin colour). The bake leaves that base white, so the MMD/PMX face was
     // white while the body was pink. Move the skin colour into the material, keeping the skin's own lighting.
-    const bool faceSkin = mat.shader.find("main_skin") != std::string::npos && mat.name.rfind("cf_m_face", 0) == 0;
+    const bool faceSkin = assemble::IsFaceSkinMaterial(mat);
     if (faceSkin && mat.texture >= 0 && static_cast<size_t>(mat.texture) < scene.textures.size() &&
         assemble::TextureIsNeutralSkin(scene.textures[static_cast<size_t>(mat.texture)])) {
         for (const auto& pr : mat.props)
@@ -943,11 +943,15 @@ ExportResult ExportSceneImpl(const assemble::Scene& scene, const card::Card& car
             const auto& mesh = scene.meshes[static_cast<size_t>(mi)];
             uint32_t base = static_cast<uint32_t>(model.vertices.size());
             meshBase[static_cast<size_t>(mi)] = static_cast<int>(base);
+            // Unity's per-material _MainTex_ST (the eye-look controller's iris placement, MaterialEditor tiling) is a
+            // texture-space transform MMD/PMX cannot express: fold it into the UVs. All submeshes of a mesh must share
+            // it (the eye quads are single-material meshes); a mixed mesh keeps the identity transform.
+            const Vec4 mainSt = assemble::MeshMainTextureSt(scene, mesh);
             for (const auto& v : mesh.vertices) {
                 pmx::Vertex pv;
                 pv.position = v.pos * opt.scale;
                 pv.normal = v.normal;
-                pv.uv = {v.uv.x, 1.0f - v.uv.y};
+                pv.uv = {v.uv.x * mainSt.x + mainSt.z, 1.0f - (v.uv.y * mainSt.y + mainSt.w)};
                 for (int k = 0; k < 4; ++k) { pv.bone[k] = v.bone[k]; pv.weight[k] = v.weight[k]; }
                 model.vertices.push_back(pv);
             }
@@ -1345,8 +1349,14 @@ ExportResult ExportSceneImpl(const assemble::Scene& scene, const card::Card& car
     std::function<void()> headTask = [&] {
         PreviewOptions head;
         head.views = 1;
-        head.viewWidth = 640;
-        head.viewHeight = 640;
+        // CARDBRIDGE_HEAD_PREVIEW_SIZE scales the head close-up (default 640): an HD face close-up for inspection.
+        int headSize = 640;
+        if (const char* hs = std::getenv("CARDBRIDGE_HEAD_PREVIEW_SIZE")) {
+            const int want = std::atoi(hs);
+            if (want >= 128 && want <= 4096) headSize = want;
+        }
+        head.viewWidth = headSize;
+        head.viewHeight = headSize;
         head.yTop = 1.0f;
         head.yBottom = 0.84f;
         head.hiddenParts = &effHidden;

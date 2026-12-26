@@ -92,6 +92,12 @@ void TweakClick(int x, int y, const PanelLayout& l, bool right) {
         TweakEdited(row.id, true);
         return;
     }
+    if (row.kind == 2 && row.id == kIrisAutoCenter) {
+        if (right) ResetTweak(row.id); else g.tw.irisAutoCenter = !g.tw.irisAutoCenter;
+        Log(std::string("iris auto-centre: ") + (g.tw.irisAutoCenter ? "on" : "off") + " (reloads the card)");
+        TweakEdited(row.id, true);
+        return;
+    }
     if (row.kind == 2 && row.id == kBraAwarePhysics) {
         if (right) ResetTweak(row.id); else g.braAwarePhysics = !g.braAwarePhysics;
         g.settings.braAwarePhysics = g.braAwarePhysics;

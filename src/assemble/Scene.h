@@ -163,6 +163,9 @@ struct SceneMaterial {
     std::vector<SceneTexBinding> texProps;
     int shaderIndex = -1;
     int readsColor = -1;              // whether the forward pixel program reads _Color (1 reads, 0 does not, -1 unknown)
+    // _DetailMask was replaced by the card's MaterialEditor image: a hand-drawn channel zone mask (blue rim zones
+    // around eyes / lips / nails, ...), not the game's packed cf_face_00_md. See ClearMaterialEditorFaceDetailHighlight.
+    bool detailMaskFromMaterialEditor = false;
     bool translucent = false;          // an alpha/translucency shader (the card's IBL_Shader_alpha and friends): the material keeps the texture's alpha and blends over what is behind it
     // The game shader's shade as a function of N.L, measured by BakeShaderTextures: kToonRows rows from N.L = 1 (top, fully lit) to
     // -1 (bottom), each the colour factor the shader gives that light angle relative to the baked front light. Empty = none.
@@ -532,6 +535,45 @@ inline bool IsFaceInkShader(const std::string& shaderName) {
     return shaderName.find("toon_eyew") != std::string::npos ||
            shaderName.find("toon_eye") != std::string::npos ||
            shaderName.find("toon_nose") != std::string::npos;
+}
+
+// The face's skin sheet: the main_skin material of the head (cf_m_face_00 and a mod's or MaterialEditor's copies
+// such as cf_m_face_00_Copy; KKS uses the same names). The body's skin is cf_m_body*, and the face paints are the
+// toon_* ink shaders, so neither matches.
+inline bool IsFaceSkinMaterial(const SceneMaterial& mat) {
+    if (mat.shader.find("main_skin") == std::string::npos) return false;
+    return mat.name.rfind("cf_m_face", 0) == 0 || mat.name.rfind("cm_m_face", 0) == 0;
+}
+
+// The game lights the face from the camera axis, where a face's normals stay on the flat-shaded (lit) side of the
+// main_skin shade ramp. Under MMD's diagonal light (or any off-axis view) the ramp's hard N.L step cuts across the
+// face's rounded normals and paints a tan patch around the nose and mouth. The baked face texture already carries
+// the authored features (eye shadow, blush, lips), so the face skin's toon ramp is flattened to white (lit at every
+// angle) once it has been measured; body, hair and clothes keep their measured ramps. Called by BakeShaderTextures.
+inline void FlattenFaceSkinToon(SceneMaterial& mat) {
+    if (IsFaceSkinMaterial(mat)) mat.toon.assign(static_cast<size_t>(kToonRows), Vec3{1, 1, 1});
+}
+
+// Unity's per-material `_MainTex_ST` transform (uv' = uv * st.xy + st.zw): the eye-look controller places the iris
+// quad inside its atlas with it, and MaterialEditor tiling/offset edits use it too. The game shaders and the GPU
+// fallback shader already apply it; the software renderer and the PMX UV export read the same value from here.
+inline Vec4 MainTextureSt(const SceneMaterial& mat) {
+    for (const auto& tb : mat.texProps) if (tb.name == "_MainTex") return tb.st;
+    return Vec4{1, 1, 0, 0};
+}
+
+// The one `_MainTex_ST` that applies to a whole mesh (all its submeshes carry the same material transform); identity
+// when they disagree, because a PMX mesh stores one UV per vertex. Used by the PMX UV export.
+inline Vec4 MeshMainTextureSt(const Scene& scene, const SceneMesh& mesh) {
+    Vec4 st{1, 1, 0, 0};
+    bool have = false;
+    for (const auto& sub : mesh.submeshes) {
+        if (sub.material < 0 || static_cast<size_t>(sub.material) >= scene.materials.size()) continue;
+        const Vec4 cur = MainTextureSt(scene.materials[static_cast<size_t>(sub.material)]);
+        if (!have) { st = cur; have = true; continue; }
+        if (cur.x != st.x || cur.y != st.y || cur.z != st.z || cur.w != st.w) return Vec4{1, 1, 0, 0};
+    }
+    return st;
 }
 
 // Computes whether every triangle of a material's mesh lands in texels the game's alpha-test shader

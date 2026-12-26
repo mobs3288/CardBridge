@@ -105,6 +105,12 @@ struct AssembleOptions {
     // gloss mask's highlights) scaled by this factor. 1 = the card's 3D makeup; 0 = a clean, portrait-like
     // face. The 2D portrait is drawn much softer than the 3D makeup, so this is a look control, not a repair.
     float faceMakeup = 1.0f;
+    // Iris placement: by default every card's iris is centred on the visible eye white (a mod head can place its
+    // sclera higher than the stock iris quad's raw UV centre). These two manual offsets, in percent of the eye
+    // quad's width / height, are added after that automatic centring: X positive = screen right, Y positive = up.
+    bool irisAutoCenter = true;
+    float irisOffsetX = 0.0f;
+    float irisOffsetY = 0.0f;
     bool autoCloth = false;                // DISABLED by default (revert to last good look): synthesised chains were rebinding hanging cloth
                                            // onto new bones and collapsing it toward the body. Opt-in with --auto-cloth / CARDBRIDGE_AUTO_CLOTH=1;
                                            // CARDBRIDGE_NO_AUTO_CLOTH=1 disables
@@ -138,6 +144,29 @@ bool IsHairShaderFamily(const std::string& shaderName);
 // RGB untouched. Alpha blending darkens toward the skin hue underneath, whatever the skin tone or the nose texture's
 // authored style, so the same pass works on the stock black strokes and on mods' grey arcs alike. Exposed for tests.
 void SoftenNoseLineAlpha(std::vector<uint8_t>& rgba, int w, int h);
+
+// Equalises a pre-painted face skin texture that is paler/greyer than the body skin to the body skin tone (RGB 0..255):
+// the broad skin-tone field is moved to `bodyTone` while local facial detail keeps its contrast, and soft pink/colour
+// casts painted into the sheet (eye-socket rings, lip halos) are pulled to the body skin hue at their own luminance while
+// saturated/dark features (lips, eye shadow, line work) and near-neutral whites (eye holes) stay. Returns true and rewrites
+// `rgba` when the face is a pale low-chroma painted skin (mean chroma below 80% of the body tone's and luminance > 170);
+// a face already as saturated as the body (base-game mask-tinted skin, authored painted face) returns false untouched.
+bool MatchPaleFaceSkinTone(std::vector<uint8_t>& rgba, int w, int h, const Vec3& bodyTone);
+
+// A face skin material whose _DetailMask was replaced by the card's MaterialEditor image carries a hand-drawn channel
+// zone mask (typically blue rim-light zones around the eyes / lips / nails). Colour noise in its red channel (e.g. 8/255
+// left in a pure-blue zone) is magnified by main_skin's detail-highlight tint; baked flat and colour-graded it tints
+// those zones. Clear the red channel on a copy of that mask (G/B/A keep their line / rim / power gating) and bind the
+// copy; the game's own cf_face_00_md keeps its red highlight dots untouched.
+// Returns true when a mask copy was added and bound.
+bool ClearMaterialEditorFaceDetailHighlight(Scene& scene, SceneMaterial& mat);
+
+// Centres each iris quad's texture on the visible white of its eye. The hitomi mesh (cf_Ohitomi_L02/R02) and the eye
+// white are separate pieces: a mod head that reuses the stock iris quad can place its sclera islands (face atlas or a
+// separate cf_Ohitomi_L/R renderer) higher than the quad's raw UV centre, so the pupil sits at the bottom of the eye.
+// The correction is read from the assembled scene (eye-white mesh geometry, or the bright low-chroma sclera region
+// sampled through the face skin's geometry and texture) and applied as a vertical shift of the iris/highlight ST.
+void CenterIrisOnEyeWhite(Scene& scene, bool autoCenter = true, float manualOffsetXPercent = 0.0f, float manualOffsetYPercent = 0.0f);
 
 // Where an item prefab's root hangs in the model: the game instantiates the prefab and parents it with
 // SetParent(parent, worldPositionStays: false) (ChaControl.ChangeAccessoryParent for accessories, ChangeHairAsync for hair),

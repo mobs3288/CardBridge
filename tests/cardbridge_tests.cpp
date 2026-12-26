@@ -882,6 +882,299 @@ void unitTests() {
         CHECK(CreateRunsInLinearLight("cf_m_eye_create") && CreateRunsInLinearLight("cf_m_eyewhite_create") && CreateRunsInLinearLight("cf_m_clothesN_create"));
         CHECK(!CreateRunsInLinearLight("cf_m_face_create") && !CreateRunsInLinearLight("cf_m_body_create") && !CreateRunsInLinearLight(""));
     });
+    test("painted face skin: a pale centre with a pink rim is equalised to the body skin tone, lip contrast kept, matching skin untouched", [] {
+        using namespace assemble;
+        const int S = 64;
+        std::vector<uint8_t> img(static_cast<size_t>(S) * S * 4, 255);
+        for (int y = 0; y < S; ++y)
+            for (int x = 0; x < S; ++x) {
+                const float dx = (x - 31.5f) / 31.5f, dy = (y - 31.5f) / 31.5f;
+                const float d = std::sqrt(dx * dx + dy * dy);
+                const float t = std::min(1.0f, std::max(0.0f, (d - 0.35f) / 0.45f));
+                // pale near-neutral centre -> pinker rim, the broad patch the pre-painted mod face carries
+                const float c[3] = {232.0f + t * 1.0f, 227.0f - t * 11.0f, 223.0f - t * 12.0f};
+                uint8_t* p = &img[(static_cast<size_t>(y) * S + x) * 4];
+                for (int k = 0; k < 3; ++k) p[k] = static_cast<uint8_t>(c[k]);
+            }
+        for (int y = 40; y < 44; ++y)
+            for (int x = 22; x < 42; ++x) {
+                uint8_t* p = &img[(static_cast<size_t>(y) * S + x) * 4];
+                p[0] = 190; p[1] = 110; p[2] = 130;
+            }
+        const Vec3 body{0.99f * 255.0f, 0.9405f * 255.0f, 0.891f * 255.0f};
+        CHECK(MatchPaleFaceSkinTone(img, S, S, body));
+        auto at = [&](int x, int y) -> const uint8_t* { return &img[(static_cast<size_t>(y) * S + x) * 4]; };
+        const uint8_t* centre = at(31, 20);
+        CHECK(std::fabs(centre[0] - body.x) < 8.0f && std::fabs(centre[1] - body.y) < 8.0f && std::fabs(centre[2] - body.z) < 8.0f);
+        const uint8_t* rim = at(60, 32);
+        CHECK(std::fabs(rim[0] - body.x) < 12.0f && std::fabs(rim[1] - body.y) < 12.0f && std::fabs(rim[2] - body.z) < 12.0f);
+        const uint8_t* lip = at(30, 42);
+        CHECK(lip[1] < centre[1] - 60 && lip[0] > lip[1]);
+        CHECK(!MatchPaleFaceSkinTone(img, S, S, body));   // already matched; second call leaves it alone
+        std::vector<uint8_t> warm(static_cast<size_t>(32) * 32 * 4, 255);
+        for (size_t i = 0; i < warm.size(); i += 4) { warm[i] = 230; warm[i + 1] = 205; warm[i + 2] = 195; }
+        const std::vector<uint8_t> before = warm;
+        CHECK(!MatchPaleFaceSkinTone(warm, 32, 32, body));
+        CHECK(warm == before);
+    });
+    test("painted face skin: airbrushed pink eye/lip halos are neutralised to the body skin hue, lips and eye whites kept", [] {
+        using namespace assemble;
+        const int S = 96;
+        std::vector<uint8_t> img(static_cast<size_t>(S) * S * 4, 255);
+        for (int y = 0; y < S; ++y)
+            for (int x = 0; x < S; ++x) {
+                const float dx = x - 48.0f, dy = y - 48.0f;
+                const float d = std::sqrt(dx * dx + dy * dy);
+                // pale near-neutral skin with a broad soft pink ring (the airbrushed eye-socket / lip halo)
+                const bool halo = d > 20.0f && d < 34.0f;
+                uint8_t* p = &img[(static_cast<size_t>(y) * S + x) * 4];
+                p[0] = 233; p[1] = 228; p[2] = 224;
+                if (halo) { p[0] = 238; p[1] = 212; p[2] = 208; }
+            }
+        for (int y = 78; y < 84; ++y)   // saturated lips
+            for (int x = 36; x < 60; ++x) {
+                uint8_t* p = &img[(static_cast<size_t>(y) * S + x) * 4];
+                p[0] = 196; p[1] = 96; p[2] = 126;
+            }
+        for (int y = 6; y < 24; ++y)    // near-neutral eye-hole white
+            for (int x = 6; x < 24; ++x) {
+                uint8_t* p = &img[(static_cast<size_t>(y) * S + x) * 4];
+                p[0] = 255; p[1] = 255; p[2] = 255;
+            }
+        const Vec3 body{252.0f, 240.0f, 227.0f};
+        CHECK(MatchPaleFaceSkinTone(img, S, S, body));
+        auto at = [&](int x, int y) -> const uint8_t* { return &img[(static_cast<size_t>(y) * S + x) * 4]; };
+        const uint8_t* skin = at(48, 12);
+        CHECK(std::fabs(skin[0] - body.x) < 8.0f && std::fabs(skin[1] - body.y) < 8.0f && std::fabs(skin[2] - body.z) < 8.0f);
+        const uint8_t* halo = at(48, 20);
+        const int bodyRG = static_cast<int>(body.x) - static_cast<int>(body.y);
+        const int bodyGB = static_cast<int>(body.y) - static_cast<int>(body.z);
+        CHECK(std::abs((halo[0] - halo[1]) - bodyRG) <= 5 && std::abs((halo[1] - halo[2]) - bodyGB) <= 5);   // body skin hue
+        CHECK(std::fabs(halo[0] - body.x) <= 10.0f && std::fabs(halo[1] - body.y) <= 10.0f && std::fabs(halo[2] - body.z) <= 10.0f);
+        const uint8_t* lip = at(48, 81);
+        CHECK(lip[1] < 130 && lip[0] - lip[1] > 60);                                // saturated lips stay authored
+        const uint8_t* eye = at(15, 15);
+        CHECK(eye[0] >= 248 && eye[1] >= 240 && eye[2] >= 225);                     // the near-neutral eye white stays light
+        CHECK(!MatchPaleFaceSkinTone(img, S, S, body));   // already matched; second call leaves it alone
+    });
+    test("MaterialEditor face detail mask: red highlight noise is cleared on a copy for face skin material only", [] {
+        using namespace assemble;
+        auto makeMask = [](Scene& s, uint8_t red) {
+            SceneTexture t;
+            t.name = "card_tex_7";
+            t.width = 2;
+            t.height = 2;
+            // blue rim zones (8,0,255) beside plain black, like a MaterialEditor face zone mask
+            t.rgba = {red, 0, 255, 255, red, 0, 255, 255, 0, 0, 0, 255, red, 0, 255, 255};
+            t.pixelHash = 7;
+            s.textures.push_back(t);
+        };
+        auto bind = [](SceneMaterial& m) {
+            SceneTexBinding tb;
+            tb.name = "_DetailMask";
+            tb.texture = 0;
+            m.texProps.push_back(tb);
+        };
+        auto faceMat = [](const char* name, const char* shader) {
+            SceneMaterial m;
+            m.name = name;
+            m.shader = shader;
+            return m;
+        };
+
+        // A MaterialEditor mask on a face skin material: the baked face gets a copy whose red channel (the main_skin
+        // detail-highlight mask) is zero, keeping the blue rim zones and the original texture untouched.
+        {
+            Scene s;
+            makeMask(s, 8);
+            SceneMaterial face = faceMat("cf_m_face_00", "Shader Forge/main_skin");
+            bind(face);
+            face.detailMaskFromMaterialEditor = true;
+            CHECK(ClearMaterialEditorFaceDetailHighlight(s, face));
+            CHECK(s.textures.size() == 2);
+            CHECK(s.textures[0].rgba[0] == 8 && s.textures[0].rgba[2] == 255);   // source mask not mutated
+            const SceneTexture& out = s.textures[static_cast<size_t>(face.texProps[0].texture)];
+            CHECK(face.texProps[0].texture == 1);
+            CHECK(out.rgba[0] == 0 && out.rgba[4 + 1] == 0 && out.rgba[4 + 2] == 255 && out.rgba[4 + 3] == 255);
+            CHECK(out.name.find("face_highlight_off") != std::string::npos);
+            CHECK(out.pixelHash != 7);
+            // Second call sees a red-free copy and adds nothing more.
+            CHECK(ClearMaterialEditorFaceDetailHighlight(s, face));
+            CHECK(s.textures.size() == 2);
+            // KKS face skin (Koikano/main_skin) gets the same treatment.
+            Scene s2;
+            makeMask(s2, 8);
+            SceneMaterial kks = faceMat("cf_m_face_00", "Koikano/main_skin");
+            bind(kks);
+            kks.detailMaskFromMaterialEditor = true;
+            CHECK(ClearMaterialEditorFaceDetailHighlight(s2, kks));
+            CHECK(s2.textures.size() == 2 && kks.texProps[0].texture == 1);
+        }
+        // The game's own packed cf_face_00_md (not a MaterialEditor image) keeps its red highlight dots.
+        {
+            Scene s;
+            makeMask(s, 107);
+            SceneMaterial face = faceMat("cf_m_face_00", "Shader Forge/main_skin");
+            bind(face);
+            CHECK(!ClearMaterialEditorFaceDetailHighlight(s, face));
+            CHECK(s.textures.size() == 1 && face.texProps[0].texture == 0 && s.textures[0].rgba[0] == 107);
+        }
+        // A non-face material (body skin, ink shader) or a clean mask is left alone.
+        {
+            Scene s;
+            makeMask(s, 8);
+            SceneMaterial body = faceMat("cf_m_body", "Shader Forge/main_skin");
+            bind(body);
+            body.detailMaskFromMaterialEditor = true;
+            CHECK(!ClearMaterialEditorFaceDetailHighlight(s, body));
+            CHECK(s.textures.size() == 1 && body.texProps[0].texture == 0);
+            SceneMaterial ink = faceMat("cf_m_face_00", "Shader Forge/toon_eye_lod0");
+            bind(ink);
+            ink.detailMaskFromMaterialEditor = true;
+            CHECK(!ClearMaterialEditorFaceDetailHighlight(s, ink));
+            Scene s2;
+            makeMask(s2, 0);
+            SceneMaterial clean = faceMat("cf_m_face_00", "Shader Forge/main_skin");
+            bind(clean);
+            clean.detailMaskFromMaterialEditor = true;
+            CHECK(ClearMaterialEditorFaceDetailHighlight(s2, clean));
+            CHECK(s2.textures.size() == 1 && clean.texProps[0].texture == 0);
+        }
+    });
+    test("iris centering: eye-white target and manual offsets shift the iris/highlight ST", [] {
+        using namespace assemble;
+        auto makeScene = [](float whiteCenterY, Scene& s) {
+            SceneTexture dummy;
+            dummy.width = dummy.height = 1;
+            dummy.rgba = {255, 255, 255, 255};
+            s.textures.push_back(dummy);
+            SceneMaterial iris;
+            iris.name = "cf_m_hitomi_00";
+            iris.texture = 0;
+            for (const char* p : {"_MainTex", "_overtex1", "_overtex2"}) {
+                SceneTexBinding tb;
+                tb.name = p;
+                tb.st = {1, 1, 0, 0};
+                iris.texProps.push_back(tb);
+            }
+            s.materials.push_back(iris);
+            auto addQuad = [&](const char* meshName, int material, float y0, float y1, float u0, float u1) {
+                SceneMesh m;
+                m.name = meshName;
+                const float xs[4] = {0, 1, 1, 0}, ys[4] = {y0, y0, y1, y1}, us[4] = {u0, u1, u1, u0}, vs[4] = {0, 0, 1, 1};
+                for (int i = 0; i < 4; ++i) {
+                    SceneVertex v;
+                    v.pos = {xs[i], ys[i], 0};
+                    v.normal = {0, 0, 1};
+                    v.uv = {us[i], vs[i]};
+                    m.vertices.push_back(v);
+                }
+                SceneSubmesh sub;
+                sub.material = material;
+                sub.indices = {0, 1, 2, 0, 2, 3};
+                m.submeshes.push_back(sub);
+                s.meshes.push_back(m);
+            };
+            addQuad("cf_Ohitomi_L02", 0, 0.0f, 1.0f, 0.0f, 1.0f);
+            SceneMaterial whiteMat;
+            whiteMat.name = "cf_m_eyewhite_create";
+            s.materials.push_back(whiteMat);
+            addQuad("cf_Ohitomi_L", 1, whiteCenterY - 0.1f, whiteCenterY + 0.1f, 0.0f, 1.0f);
+        };
+        // Automatic centring: the iris quad is centred at y 0.5, the eye white at 0.65 -> +0.15 world, dv = -0.15.
+        {
+            Scene s;
+            makeScene(0.65f, s);
+            CenterIrisOnEyeWhite(s, true, 0, 0);
+            CHECK(std::fabs(MainTextureSt(s.materials[0]).w - (-0.15f)) < 1e-4f);
+            CHECK(std::fabs(s.materials[0].texProps[1].st.w - (-0.15f)) < 1e-4f);   // highlight overlays move with the iris
+            CHECK(std::fabs(MainTextureSt(s.materials[0]).z) < 1e-6f);
+        }
+        // Small offsets (inside the lash-edge dead band) leave the authored placement alone.
+        {
+            Scene s;
+            makeScene(0.54f, s);
+            CenterIrisOnEyeWhite(s, true, 0, 0);
+            CHECK(std::fabs(MainTextureSt(s.materials[0]).w) < 1e-6f);
+        }
+        // Manual offsets with auto-centring off: +X moves screen right (-0.1 world x), +Y moves up (+0.1 world y).
+        {
+            Scene s;
+            makeScene(0.65f, s);
+            CenterIrisOnEyeWhite(s, false, 10.0f, 10.0f);
+            CHECK(std::fabs(MainTextureSt(s.materials[0]).z - 0.1f) < 1e-4f);
+            CHECK(std::fabs(MainTextureSt(s.materials[0]).w - (-0.1f)) < 1e-4f);
+            CHECK(std::fabs(s.materials[0].texProps[2].st.w - (-0.1f)) < 1e-4f);
+        }
+    });
+    test("_MainTex_ST: the software plain renderer and the PMX UV export apply the material texture transform", [] {
+        using namespace assemble;
+        // Effective transform: identity without a _MainTex binding; a mesh takes its submeshes' shared transform
+        // and falls back to identity when two submeshes disagree (a PMX mesh has one UV per vertex).
+        SceneMaterial m;
+        const Vec4 id{1, 1, 0, 0};
+        CHECK(MainTextureSt(m).x == id.x && MainTextureSt(m).y == id.y && MainTextureSt(m).z == id.z && MainTextureSt(m).w == id.w);
+        SceneTexBinding tb;
+        tb.name = "_MainTex";
+        tb.st = {1.75f, 1.5f, -0.5f, -0.3f};
+        m.texProps.push_back(tb);
+        CHECK(MainTextureSt(m).x == 1.75f && MainTextureSt(m).w == -0.3f);
+        Scene s;
+        s.materials.push_back(m);
+        SceneMaterial other = m;
+        other.texProps[0].st = {1.0f, 1.0f, 0.0f, 0.0f};
+        s.materials.push_back(other);
+        SceneMesh mesh;
+        SceneSubmesh sub;
+        sub.material = 0;
+        mesh.submeshes.push_back(sub);
+        CHECK(MeshMainTextureSt(s, mesh).x == 1.75f && MeshMainTextureSt(s, mesh).z == -0.5f);
+        mesh.submeshes.push_back(sub);   // same transform twice: still applies
+        CHECK(MeshMainTextureSt(s, mesh).x == 1.75f);
+        SceneSubmesh subOther;
+        subOther.material = 1;
+        mesh.submeshes.push_back(subOther);   // disagreement: identity
+        CHECK(MeshMainTextureSt(s, mesh).x == 1.0f && MeshMainTextureSt(s, mesh).z == 0.0f);
+
+        // Rendering: a 2x2 red/blue/green/white texture on a quad, _MainTex_ST = (0.5,0.5,0,0) maps the whole quad
+        // to the lower-left texel (red). The plain renderer must transform the UVs, like the game shader and GPU view.
+        Scene r;
+        SceneTexture tex;
+        tex.name = "quadrants";
+        tex.width = 2; tex.height = 2;
+        // rows top-first: [green, blue] / [red, white]
+        tex.rgba = {0, 255, 0, 255, 0, 0, 255, 255, 255, 0, 0, 255, 255, 255, 255, 255};
+        r.textures.push_back(tex);
+        SceneMaterial q;
+        q.name = "quad"; q.texture = 0;
+        SceneTexBinding qb;
+        qb.name = "_MainTex";
+        qb.st = {0.5f, 0.5f, 0.0f, 0.0f};
+        q.texProps.push_back(qb);
+        r.materials.push_back(q);
+        SceneMesh quad;
+        for (Vec3 p : {Vec3{-0.5f, 0.0f, 0.0f}, Vec3{0.5f, 0.0f, 0.0f}, Vec3{0.5f, 1.0f, 0.0f}, Vec3{-0.5f, 1.0f, 0.0f}}) {
+            SceneVertex v; v.pos = p; v.normal = {0, 0, 1}; v.uv = {p.x + 0.5f, p.y}; quad.vertices.push_back(v);
+        }
+        SceneSubmesh qs; qs.material = 0; qs.indices = {0, 1, 2, 0, 2, 3};
+        quad.submeshes.push_back(qs);
+        r.meshes.push_back(quad);
+        ScenePart part; part.id = "head"; part.includeInExport = true; part.visibleInPreview = true; part.meshes = {0};
+        r.parts.push_back(part);
+        exporter::ViewOptions vo;
+        auto st = exporter::NewViewState();
+        std::vector<uint32_t> px;
+        exporter::RenderView(r, exporter::ViewCamera{}, 32, 32, vo, *st, px);
+        const uint32_t c = px[16 * 32 + 16];
+        CHECK(((c >> 16) & 255) > 200 && ((c >> 8) & 255) < 40 && (c & 255) < 40);   // the red texel
+        // Without the transform the centre averages all four texels; prove the test actually observes the transform.
+        r.materials[0].texProps[0].st = {1.0f, 1.0f, 0.0f, 0.0f};
+        auto st2 = exporter::NewViewState();
+        std::vector<uint32_t> px2;
+        exporter::RenderView(r, exporter::ViewCamera{}, 32, 32, vo, *st2, px2);
+        const uint32_t c2 = px2[16 * 32 + 16];
+        CHECK(!(((c2 >> 16) & 255) > 200 && ((c2 >> 8) & 255) < 40 && (c2 & 255) < 40));
+    });
     test("nose line: the overlay stroke is feathered and quietened, RGB untouched, transparent outside is preserved", [] {
         using assemble::SoftenNoseLineAlpha;
         const int S = 64;
@@ -2417,6 +2710,56 @@ void unitTests() {
             if (!(r > 220 && g > 220 && b > 220)) ++nonBg;
         }
         CHECK(red > 100 && dark < red / 2);   // the surface colour, not the dark edge colour, fills the mesh
+    });
+    test("face skin toon ramp: the face stays flat-lit while body, hair and face inks keep their measured ramp", [] {
+        using namespace assemble;
+        SceneMaterial face, faceCopy, kksFace, body, faceInk, hair;
+        face.name = "cf_m_face_00"; face.shader = "Shader Forge/main_skin";
+        faceCopy.name = "cf_m_face_00_Copy"; faceCopy.shader = "Shader Forge/main_skin";
+        kksFace.name = "cf_m_face_00"; kksFace.shader = "Koikano/main_skin";
+        body.name = "cf_m_body"; body.shader = "Shader Forge/main_skin";
+        faceInk.name = "cf_m_face_00"; faceInk.shader = "Shader Forge/toon_eye_lod0";
+        hair.name = "cf_m_hair_b_16_00"; hair.shader = "Shader Forge/main_hair";
+        CHECK(IsFaceSkinMaterial(face) && IsFaceSkinMaterial(faceCopy) && IsFaceSkinMaterial(kksFace));
+        CHECK(!IsFaceSkinMaterial(body) && !IsFaceSkinMaterial(faceInk) && !IsFaceSkinMaterial(hair));
+        for (SceneMaterial* m : {&face, &faceCopy, &kksFace, &body, &faceInk, &hair}) {
+            m->toon.assign(kToonRows, Vec3{1, 1, 1});
+            m->toon.back() = {0.35f, 0.30f, 0.25f};   // the measured main_skin shade step
+        }
+        for (SceneMaterial* m : {&face, &faceCopy, &kksFace, &body, &faceInk, &hair}) FlattenFaceSkinToon(*m);
+        for (const SceneMaterial* m : {&face, &faceCopy, &kksFace})
+            for (const auto& row : m->toon) CHECK(row.x == 1.0f && row.y == 1.0f && row.z == 1.0f);
+        CHECK(body.toon.back().x == 0.35f && faceInk.toon.back().x == 0.35f && hair.toon.back().x == 0.35f);
+
+        // The software MMD view must show the painted texture unchanged on the face (no toon step darkening), while a
+        // body material with the same measured ramp keeps its shading.
+        auto rampView = [](const char* name) {
+            Scene s;
+            SceneTexture white;
+            white.name = "white"; white.width = 1; white.height = 1; white.rgba = {255, 255, 255, 255};
+            s.textures.push_back(white);
+            SceneMaterial m;
+            m.name = name; m.shader = "Shader Forge/main_skin"; m.texture = 0;
+            m.toon.assign(kToonRows, Vec3{0.4f, 0.4f, 0.4f});
+            FlattenFaceSkinToon(m);
+            s.materials.push_back(m);
+            SceneMesh mesh;
+            for (Vec3 p : {Vec3{-0.5f, 0.0f, 0.0f}, Vec3{0.5f, 0.0f, 0.0f}, Vec3{0.5f, 1.0f, 0.0f}, Vec3{-0.5f, 1.0f, 0.0f}}) {
+                SceneVertex v; v.pos = p; v.normal = {0, 0, 1}; v.uv = {p.x + 0.5f, p.y}; mesh.vertices.push_back(v);
+            }
+            SceneSubmesh sub; sub.material = 0; sub.indices = {0, 1, 2, 0, 2, 3};
+            mesh.submeshes.push_back(sub);
+            s.meshes.push_back(mesh);
+            ScenePart part; part.id = "head"; part.includeInExport = true; part.visibleInPreview = true; part.meshes = {0};
+            s.parts.push_back(part);
+            exporter::ViewOptions vo;
+            auto st = exporter::NewViewState();
+            std::vector<uint32_t> px;
+            exporter::RenderView(s, exporter::ViewCamera{}, 32, 32, vo, *st, px);
+            return static_cast<int>((px[16 * 32 + 16] >> 16) & 255);   // the quad fills the centre of the view
+        };
+        CHECK(rampView("cf_m_face_00") == 255);
+        CHECK(rampView("cf_m_body") < 220);
     });
     test("MMD shadow flags: cloth, hair, shoes and accessories cast the silhouette; transparent cloth only loses receive", [] {
         using namespace assemble;

@@ -43,6 +43,273 @@ int g_shaderTextureMaxSize = 1024;
 void SetShaderTextureMaxSize(int side) { g_shaderTextureMaxSize = std::max(64, side); }
 int ShaderTextureMaxSize() { return g_shaderTextureMaxSize; }
 
+bool ClearMaterialEditorFaceDetailHighlight(Scene& scene, SceneMaterial& mat) {
+    if (!mat.detailMaskFromMaterialEditor || !IsFaceSkinMaterial(mat) || mat.name.find("create") != std::string::npos) return false;
+    for (auto& tb : mat.texProps) {
+        if (tb.name != "_DetailMask") continue;
+        if (tb.texture < 0 || static_cast<size_t>(tb.texture) >= scene.textures.size()) return false;
+        SceneTexture copy = scene.textures[static_cast<size_t>(tb.texture)];
+        if (copy.width <= 0 || copy.height <= 0 || copy.rgba.size() < static_cast<size_t>(copy.width) * static_cast<size_t>(copy.height) * 4) return false;
+        bool any = false;
+        for (size_t i = 0; i + 3 < copy.rgba.size(); i += 4) {
+            if (copy.rgba[i] != 0) any = true;
+            copy.rgba[i] = 0;
+        }
+        if (!any) return true;   // the mask carries no red highlight to bake
+        copy.name += "_face_highlight_off";
+        copy.pixelHash = Fnv1a64(copy.rgba.data(), copy.rgba.size());
+        scene.textures.push_back(std::move(copy));
+        tb.texture = static_cast<int>(scene.textures.size()) - 1;
+        return true;
+    }
+    return false;
+}
+
+namespace {
+
+struct IrisSample { float x, y, chroma, lum, weight; };
+struct IrisEye {
+    int material = -1;
+    float centerX = 0, centerY = 0, quadW = 0, quadH = 0;
+    float irisY = 0, derivX = 0, derivY = 0;
+    float targetY = 0;
+    bool haveTarget = false;
+};
+
+}   // namespace
+
+void CenterIrisOnEyeWhite(Scene& scene, bool autoCenter, float manualOffsetXPercent, float manualOffsetYPercent) {
+    std::vector<IrisEye> eyes;
+    for (size_t mi = 0; mi < scene.meshes.size(); ++mi) {
+        const SceneMesh& mesh = scene.meshes[mi];
+        for (const SceneSubmesh& sub : mesh.submeshes) {
+            if (sub.material < 0 || static_cast<size_t>(sub.material) >= scene.materials.size()) continue;
+            const SceneMaterial& mat = scene.materials[static_cast<size_t>(sub.material)];
+            if (mat.name != "cf_m_hitomi_00" && mat.name.rfind("cf_m_hitomi", 0) != 0) continue;
+            const Vec4 st = MainTextureSt(mat);
+            if (std::fabs(st.x) < 1e-5f || std::fabs(st.y) < 1e-5f) continue;
+            // Mesh UV that currently samples the centre of the iris texture.
+            const float rawU = (0.5f - st.z) / st.x, rawV = (0.5f - st.w) / st.y;
+            float minX = 1e30f, maxX = -1e30f, minY = 1e30f, maxY = -1e30f;
+            for (uint32_t vi : sub.indices) {
+                if (vi >= mesh.vertices.size()) continue;
+                const Vec3& p = mesh.vertices[vi].pos;
+                minX = std::min(minX, p.x); maxX = std::max(maxX, p.x);
+                minY = std::min(minY, p.y); maxY = std::max(maxY, p.y);
+            }
+            if (minX > maxX) continue;
+            bool found = false;
+            float irisY = 0, derivX = 0, derivY = 0;
+            for (size_t t = 0; t + 2 < sub.indices.size(); t += 3) {
+                const uint32_t ia = sub.indices[t], ib = sub.indices[t + 1], ic = sub.indices[t + 2];
+                if (ia >= mesh.vertices.size() || ib >= mesh.vertices.size() || ic >= mesh.vertices.size()) continue;
+                const SceneVertex &A = mesh.vertices[ia], &B = mesh.vertices[ib], &C = mesh.vertices[ic];
+                const float den = (B.uv.y - C.uv.y) * (A.uv.x - C.uv.x) + (C.uv.x - B.uv.x) * (A.uv.y - C.uv.y);
+                if (std::fabs(den) < 1e-12f) continue;
+                const float l0 = ((B.uv.y - C.uv.y) * (rawU - C.uv.x) + (C.uv.x - B.uv.x) * (rawV - C.uv.y)) / den;
+                const float l1 = ((C.uv.y - A.uv.y) * (rawU - C.uv.x) + (A.uv.x - C.uv.x) * (rawV - C.uv.y)) / den;
+                const float l2 = 1.0f - l0 - l1;
+                if (l0 < -1e-4f || l1 < -1e-4f || l2 < -1e-4f) continue;
+                irisY = l0 * A.pos.y + l1 * B.pos.y + l2 * C.pos.y;
+                const float dl0du = (B.uv.y - C.uv.y) / den, dl1du = (C.uv.y - A.uv.y) / den;
+                const float dl0dv = (C.uv.x - B.uv.x) / den, dl1dv = (A.uv.x - C.uv.x) / den;
+                derivX = dl0du * A.pos.x + dl1du * B.pos.x + (-dl0du - dl1du) * C.pos.x;
+                derivY = dl0dv * A.pos.y + dl1dv * B.pos.y + (-dl0dv - dl1dv) * C.pos.y;
+                found = true;
+                break;
+            }
+            if (!found) continue;
+            IrisEye e;
+            e.material = sub.material;
+            e.centerX = (minX + maxX) * 0.5f; e.centerY = (minY + maxY) * 0.5f;
+            e.quadW = maxX - minX; e.quadH = maxY - minY;
+            e.irisY = irisY; e.derivX = derivX; e.derivY = derivY;
+            eyes.push_back(e);
+            break;
+        }
+    }
+    if (eyes.empty()) return;
+
+    // 1) Cards whose eye white is its own renderer (cf_Ohitomi_L / R): its geometry is the white of the eye.
+    struct WhiteMesh { float cx, cy, y; };
+    std::vector<WhiteMesh> whites;
+    for (const SceneMesh& mesh : scene.meshes) {
+        bool white = mesh.name == "cf_Ohitomi_L" || mesh.name == "cf_Ohitomi_R";
+        if (!white)
+            for (const SceneSubmesh& sub : mesh.submeshes) {
+                if (sub.material < 0 || static_cast<size_t>(sub.material) >= scene.materials.size()) continue;
+                if (scene.materials[static_cast<size_t>(sub.material)].name.find("eyewhite") != std::string::npos) { white = true; break; }
+            }
+        if (!white) continue;
+        float minX = 1e30f, maxX = -1e30f, minY = 1e30f, maxY = -1e30f;
+        for (const SceneVertex& v : mesh.vertices) {
+            minX = std::min(minX, v.pos.x); maxX = std::max(maxX, v.pos.x);
+            minY = std::min(minY, v.pos.y); maxY = std::max(maxY, v.pos.y);
+        }
+        if (minX <= maxX) whites.push_back({(minX + maxX) * 0.5f, (minY + maxY) * 0.5f, (minY + maxY) * 0.5f});
+    }
+    for (IrisEye& e : eyes) {
+        if (whites.empty()) break;
+        const WhiteMesh* best = nullptr;
+        float bestD = 1e30f;
+        for (const WhiteMesh& w : whites) {
+            const float dx = w.cx - e.centerX, dy = w.cy - e.centerY;
+            const float d = dx * dx + dy * dy;
+            if (d < bestD) { bestD = d; best = &w; }
+        }
+        if (best && bestD < (e.quadW * 2.0f) * (e.quadW * 2.0f)) { e.targetY = best->y; e.haveTarget = true; }
+    }
+
+    // 2) Eye whites painted in the face skin (a mod head's atlas sclera or an authored open-eyed face): sample the
+    // face geometry and keep the bright, low-chroma region around each iris. The main face skin is the material
+    // named cf_m_face_<digits> (the _Copy patch is a separate lip/cheek overlay texture, not the face sheet).
+    if (std::any_of(eyes.begin(), eyes.end(), [](const IrisEye& e) { return !e.haveTarget; })) {
+        auto primaryFaceSkin = [](const SceneMaterial& m) {
+            static const char* prefixes[] = {"cf_m_face_", "cm_m_face_"};
+            const bool skinShader = m.shader.find("skin") != std::string::npos || m.shader.find("Skin") != std::string::npos;
+            if (!skinShader) return false;
+            for (const char* p : prefixes) {
+                const std::string pre(p);
+                if (m.name.compare(0, pre.size(), pre) != 0 || m.name.size() == pre.size()) continue;
+                bool digits = true;
+                for (size_t i = pre.size(); i < m.name.size(); ++i)
+                    if (m.name[i] < '0' || m.name[i] > '9') { digits = false; break; }
+                if (digits) return true;
+            }
+            return false;
+        };
+        std::vector<std::pair<const SceneMesh*, const SceneSubmesh*>> faceSubs;
+        for (const SceneMesh& mesh : scene.meshes)
+            for (const SceneSubmesh& sub : mesh.submeshes) {
+                if (sub.material < 0 || static_cast<size_t>(sub.material) >= scene.materials.size()) continue;
+                if (primaryFaceSkin(scene.materials[static_cast<size_t>(sub.material)])) faceSubs.push_back({&mesh, &sub});
+            }
+        if (faceSubs.empty())
+            for (const SceneMesh& mesh : scene.meshes)
+                for (const SceneSubmesh& sub : mesh.submeshes) {
+                    if (sub.material < 0 || static_cast<size_t>(sub.material) >= scene.materials.size()) continue;
+                    if (IsFaceSkinMaterial(scene.materials[static_cast<size_t>(sub.material)])) faceSubs.push_back({&mesh, &sub});
+                }
+        std::vector<IrisSample> samples;
+        for (const auto& [meshPtr, subPtr] : faceSubs) {
+            const SceneMesh& mesh = *meshPtr;
+            const SceneSubmesh& sub = *subPtr;
+            const SceneMaterial& mat = scene.materials[static_cast<size_t>(sub.material)];
+            if (mat.texture < 0 || static_cast<size_t>(mat.texture) >= scene.textures.size()) continue;
+            const SceneTexture& tex = scene.textures[static_cast<size_t>(mat.texture)];
+            const int tw = tex.width, th = tex.height;
+            if (tw <= 0 || th <= 0 || tex.rgba.size() < static_cast<size_t>(tw) * static_cast<size_t>(th) * 4) continue;
+            for (size_t t = 0; t + 2 < sub.indices.size(); t += 3) {
+                const uint32_t ia = sub.indices[t], ib = sub.indices[t + 1], ic = sub.indices[t + 2];
+                if (ia >= mesh.vertices.size() || ib >= mesh.vertices.size() || ic >= mesh.vertices.size()) continue;
+                const SceneVertex &A = mesh.vertices[ia], &B = mesh.vertices[ib], &C = mesh.vertices[ic];
+                const float area = std::fabs((B.pos.x - A.pos.x) * (C.pos.y - A.pos.y) - (C.pos.x - A.pos.x) * (B.pos.y - A.pos.y)) * 0.5f;
+                if (area < 1e-10f) continue;
+                const float wgt = area / 45.0f;
+                for (int a = 0; a <= 8; ++a)
+                    for (int b = 0; b <= 8 - a; ++b) {
+                        const float l0 = a / 8.0f, l1 = b / 8.0f, l2 = 1.0f - l0 - l1;
+                        const float u = std::min(1.0f, std::max(0.0f, l0 * A.uv.x + l1 * B.uv.x + l2 * C.uv.x));
+                        const float v = std::min(1.0f, std::max(0.0f, l0 * A.uv.y + l1 * B.uv.y + l2 * C.uv.y));
+                        const int px = std::min(tw - 1, static_cast<int>(u * tw));
+                        const int py = std::min(th - 1, static_cast<int>((1.0f - v) * th));
+                        const uint8_t* p = &tex.rgba[(static_cast<size_t>(py) * tw + px) * 4];
+                        if (p[3] < 128) continue;
+                        const float r = p[0] / 255.0f, g = p[1] / 255.0f, bl = p[2] / 255.0f;
+                        const float mx = std::max(r, std::max(g, bl)), mn = std::min(r, std::min(g, bl));
+                        const float lum = 0.299f * r + 0.587f * g + 0.114f * bl;
+                        if (lum < 0.30f) continue;
+                        samples.push_back({l0 * A.pos.x + l1 * B.pos.x + l2 * C.pos.x,
+                                           l0 * A.pos.y + l1 * B.pos.y + l2 * C.pos.y,
+                                           (mx - mn) / (mx + 1e-6f), lum, wgt});
+                    }
+            }
+        }
+        for (IrisEye& e : eyes) {
+            if (e.haveTarget || e.quadW <= 1e-5f || e.quadH <= 1e-5f) continue;
+            const float halfW = 0.5f * e.quadW * 1.35f, halfH = 0.5f * e.quadH * 1.35f;
+            std::vector<size_t> local;
+            std::vector<float> chromas;
+            for (size_t i = 0; i < samples.size(); ++i) {
+                const IrisSample& s = samples[i];
+                if (std::fabs(s.x - e.centerX) > halfW || std::fabs(s.y - e.centerY) > halfH) continue;
+                local.push_back(i);
+                if (s.lum > 0.35f) chromas.push_back(s.chroma);
+            }
+            if (local.size() < 200 || chromas.size() < 100) continue;
+            // Split the local chroma distribution into the low-chroma sclera cluster and the skin cluster
+            // (two weighted means, started just below the skin mode so a coloured eye white is kept too).
+            std::sort(chromas.begin(), chromas.end());
+            float lo = chromas[chromas.size() * 15 / 100], hi = chromas[chromas.size() * 65 / 100];
+            if (hi - lo < 1e-4f) continue;
+            for (int it = 0; it < 20; ++it) {
+                const float split = (lo + hi) * 0.5f;
+                float sumLo = 0, wLo = 0, sumHi = 0, wHi = 0;
+                for (size_t idx : local) {
+                    const IrisSample& s = samples[idx];
+                    if (s.lum <= 0.30f) continue;
+                    if (s.chroma <= split) { sumLo += s.chroma * s.weight; wLo += s.weight; }
+                    else { sumHi += s.chroma * s.weight; wHi += s.weight; }
+                }
+                if (wLo <= 1e-9f || wHi <= 1e-9f) break;
+                const float nlo = sumLo / wLo, nhi = sumHi / wHi;
+                if (std::fabs(nlo - lo) < 1e-6f && std::fabs(nhi - hi) < 1e-6f) { lo = nlo; hi = nhi; break; }
+                lo = nlo; hi = nhi;
+            }
+            const float thr = (lo + hi) * 0.5f;
+            if (hi <= lo + 1e-4f) continue;
+            float selW = 0.0f, sumWY = 0.0f, localW = 0.0f;
+            size_t selCount = 0;
+            for (size_t idx : local) {
+                const IrisSample& s = samples[idx];
+                localW += s.weight;
+                if (s.lum > 0.30f && s.chroma <= thr) { selW += s.weight; sumWY += s.weight * s.y; ++selCount; }
+            }
+            if (selCount < 50 || selW < 0.02f * e.quadW * e.quadH || selW > 0.85f * localW) continue;
+            const float targetY = sumWY / selW;
+            if (std::fabs(targetY - e.centerY) > 0.6f * e.quadH) continue;
+            e.targetY = targetY;
+            e.haveTarget = true;
+        }
+    }
+
+    // 3) Shift each iris material's _MainTex (and highlight overlays) so the texture centre lands on the eye white,
+    // plus the optional manual offset (percent of the eye quad's dimensions; +X = screen right, +Y = up).
+    struct Adjust { float dx = 0, dy = 0, derivX = 0, derivY = 0; int n = 0; };
+    std::map<int, Adjust> adjust;
+    for (const IrisEye& e : eyes) {
+        float dx = 0, dy = 0;
+        if (autoCenter && e.haveTarget && e.derivY > 1e-5f) {
+            const float autoDy = e.targetY - e.irisY;
+            if (std::fabs(autoDy) >= 0.08f * e.quadH)          // within a lash edge: leave the authored placement alone
+                dy += std::min(0.4f * e.quadH, std::max(-0.4f * e.quadH, autoDy));
+        }
+        dx += -manualOffsetXPercent * 0.01f * e.quadW;   // screen right is -X in the model's camera-facing frame
+        dy += manualOffsetYPercent * 0.01f * e.quadH;
+        if (std::fabs(dx) < 1e-7f && std::fabs(dy) < 1e-7f) continue;
+        Adjust& a = adjust[e.material];
+        a.dx += dx; a.dy += dy;
+        a.derivX += e.derivX; a.derivY += e.derivY;
+        ++a.n;
+    }
+    for (const auto& [mi, a] : adjust) {
+        if (a.n <= 0 || mi < 0 || static_cast<size_t>(mi) >= scene.materials.size()) continue;
+        SceneMaterial& mat = scene.materials[static_cast<size_t>(mi)];
+        const float dx = a.dx / static_cast<float>(a.n), dy = a.dy / static_cast<float>(a.n);
+        const float derivX = a.derivX / static_cast<float>(a.n), derivY = a.derivY / static_cast<float>(a.n);
+        if (std::fabs(derivX) < 1e-5f || std::fabs(derivY) < 1e-5f) continue;
+        const Vec4 st = MainTextureSt(mat);
+        if (std::fabs(st.x) < 1e-5f || std::fabs(st.y) < 1e-5f) continue;
+        const float du = -dx * st.x / derivX;
+        const float dv = -dy * st.y / derivY;
+        bool changed = false;
+        for (auto& tb : mat.texProps)
+            if (tb.name == "_MainTex" || tb.name == "_overtex1" || tb.name == "_overtex2") { tb.st.z += du; tb.st.w += dv; changed = true; }
+        if (changed && std::getenv("CARDBRIDGE_DEBUG_EYE"))
+            std::fprintf(stderr, "iris centre %s: dx %.4f dy %.4f (u offset %.4f v offset %.4f)\n", mat.name.c_str(), dx, dy, du, dv);
+    }
+}
+
 namespace {
 
 using unity::MaterialData;
@@ -232,6 +499,24 @@ bool addRigPrefab(Scene& scene, Rig& rig, UnityFile& uf, const std::string& pref
         rig.world[x->name] = w;
     }
     return true;
+}
+
+// World matrix the head rig hangs on as the face shape formulas see it: the body rig with the card's shape sliders
+// only. KKABMX (and the viewer's proportion layer) run after the shape system and multiply bone scales on top; if
+// the shape's parent-lossy-scale compensation saw an ABMX scale on cf_s_head it cancelled the card's head width
+// scaling, and the ABMX scale on cf_J_FaceBase then widened the head on top of it. Placement still uses the
+// fully modified head parent.
+Mat4 headShapeParentWorld(UnityFile& base, const std::string& bodyRigPrefab, const std::string& headAttachBone,
+                          const std::string& headRigPrefab, const Overrides& shapeOv) {
+    Scene scratch;
+    Rig rig;
+    Mat4 world;
+    if (addRigPrefab(scratch, rig, base, bodyRigPrefab, Mat4{}, -1, "rig", shapeOv.empty() ? nullptr : &shapeOv))
+        if (auto hw = rig.world.find(headAttachBone); hw != rig.world.end()) world = hw->second;
+    if (const int64_t headRigRoot = base.findPrefabRoot(headRigPrefab))
+        if (const unity::Xform* hx = base.xform(headRigRoot))
+            world = PrefabRootPlacement(world, hx->pos, hx->rot, hx->scl);
+    return world;
 }
 
 // The correction table of the alternative bone type (typeBone != 0); a library imported before it was copied lacks it.
@@ -1247,6 +1532,7 @@ struct Builder {
                                  (orig >= 0 && static_cast<size_t>(orig) < scene.textures.size()) ? (scene.textures[static_cast<size_t>(orig)].srgb ? 1 : 0) : -1,
                                  forceSrgb);
                 int t = e->texId >= 0 ? embeddedTexture(e->texId, partId, main, forceSrgb) : -1;
+                if (prop == "_DetailMask" && t >= 0) sm.detailMaskFromMaterialEditor = true;
                 if (main && t >= 0) {
                     sm.texture = t;
                     sm.diffuse = {1, 1, 1, 1};
@@ -1270,6 +1556,7 @@ struct Builder {
                 if (e->hasOffset) { bind->st.z = e->offset[0]; bind->st.w = e->offset[1]; }
             }
         }
+        if (sm.detailMaskFromMaterialEditor) ClearMaterialEditorFaceDetailHighlight(scene, sm);
         if (hacWins) {   // game order: MaterialEditor edits, then HAC's run-time colours
             for (const auto& rp : runtime) {
                 bool found = false;
@@ -1872,12 +2159,18 @@ struct Builder {
 };
 
 // True when the path ("/a/b/") runs through a clothes-state node other than the worn one: n_top_b, n_bot_c, n_panst_b ...
-bool hiddenClothesState(const std::string& path) {
-    for (const char* kind : {"/n_top_", "/n_bot_", "/n_panst_"}) {
-        for (size_t at = path.find(kind); at != std::string::npos; at = path.find(kind, at + 1)) {
-            size_t state = at + std::strlen(kind);
-            if (state + 1 < path.size() && path[state + 1] == '/' && path[state] != 'a') return true;
-        }
+// Only the slot's OWN state family counts. A mod can wear a top-shaped prefab in the gloves slot, where its
+// n_top_b1 node is part of the worn outfit (the game never hides a gloves prefab by clothing state) - the
+// family is matched against the slot id so such a piece is kept instead of being skipped as "pulled off".
+bool hiddenClothesState(const std::string& path, const std::string& partId) {
+    const char* kind = nullptr;
+    if (partId.find(".top") != std::string::npos) kind = "/n_top_";
+    else if (partId.find(".bottom") != std::string::npos) kind = "/n_bot_";
+    else if (partId.find(".pantyhose") != std::string::npos) kind = "/n_panst_";
+    if (!kind) return false;
+    for (size_t at = path.find(kind); at != std::string::npos; at = path.find(kind, at + 1)) {
+        size_t state = at + std::strlen(kind);
+        if (state + 1 < path.size() && path[state + 1] == '/' && path[state] != 'a') return true;
     }
     return false;
 }
@@ -2217,6 +2510,138 @@ void settleHeels(Scene& scene) {
 
 
 } // namespace
+
+// How much a texel counts as a skin-tone sample: opaque, light and low-chroma. Saturated features (lips, blush,
+// eye shadow) and dark strokes (lashes, outlines) are excluded so they do not pull the skin average.
+static float skinToneWeight(const uint8_t* p) {
+    if (p[3] < 128) return 0.0f;
+    const int mx = std::max({p[0], p[1], p[2]}), mn = std::min({p[0], p[1], p[2]});
+    const float lum = 0.299f * p[0] + 0.587f * p[1] + 0.114f * p[2];
+    if (lum < 120.0f) return 0.0f;
+    const float chroma = static_cast<float>(mx - mn);
+    if (chroma > 55.0f) return 0.0f;
+    return std::min(1.0f, (lum - 120.0f) / 40.0f) * std::min(1.0f, (55.0f - chroma) / 25.0f);
+}
+
+static bool meanSkinTone(const std::vector<uint8_t>& rgba, int w, int h, Vec3& tone, float& lumOut) {
+    if (w <= 0 || h <= 0) return false;
+    const size_t n = static_cast<size_t>(w) * static_cast<size_t>(h);
+    if (rgba.size() < n * 4) return false;
+    double sum[3] = {0, 0, 0}, wsum = 0;
+    for (size_t i = 0; i < n; ++i) {
+        const uint8_t* p = &rgba[i * 4];
+        const float wt = skinToneWeight(p);
+        if (wt <= 0.0f) continue;
+        for (int c = 0; c < 3; ++c) sum[c] += p[c] * wt;
+        wsum += wt;
+    }
+    if (wsum < static_cast<double>(n) * 0.02) return false;
+    tone = Vec3{static_cast<float>(sum[0] / wsum), static_cast<float>(sum[1] / wsum), static_cast<float>(sum[2] / wsum)};
+    lumOut = 0.299f * tone.x + 0.587f * tone.y + 0.114f * tone.z;
+    return true;
+}
+
+// A mod head's face skin can come from a pre-painted texture instead of the base white face texture tinted through
+// cf_face_00_mc: its list row carries ColorMaskTex = 0 (the create shader's missing mask defaults to white, whose
+// tint factor is 1 everywhere) or the card overrides the face material's MainTex in MaterialEditor. The body skin
+// still goes through cf_m_body_create (white base x card skinMainColor), so a pre-painted face that is paler and
+// greyer than the card's skin shows a white centre with a pink rim over a warmer body. This equals the texture's
+// low-frequency skin-tone field to the body's skin tone: each skin area is multiplied by target / its local
+// average skin colour, which removes the broad patch while local features (lips, eye shadow, outlines) keep
+// their contrast relative to the skin. The second step neutralises the soft colour casts airbrushed into such
+// a sheet (pale-pink rings around the eye holes, a pink halo around the lips): light, low-to-moderate chroma
+// skin pixels are pulled to the body skin hue at their own luminance (softened), so the patch reads as plain
+// skin instead of a colour blotch; saturated lips/eye shadow, dark line work and near-neutral whites (eye
+// holes) are left alone. A face already as saturated as the body (base heads, an authored painted face) is
+// left byte-for-byte alone.
+bool MatchPaleFaceSkinTone(std::vector<uint8_t>& rgba, int w, int h, const Vec3& bodyTone) {
+    if (w <= 8 || h <= 8 || rgba.size() < static_cast<size_t>(w) * static_cast<size_t>(h) * 4) return false;
+    Vec3 faceTone;
+    float faceLum = 0.0f;
+    if (!meanSkinTone(rgba, w, h, faceTone, faceLum)) return false;
+    const float faceChroma = std::max({faceTone.x, faceTone.y, faceTone.z}) - std::min({faceTone.x, faceTone.y, faceTone.z});
+    const float bodyChroma = std::max({bodyTone.x, bodyTone.y, bodyTone.z}) - std::min({bodyTone.x, bodyTone.y, bodyTone.z});
+    if (faceLum < 170.0f || bodyChroma < 1.0f || faceChroma >= bodyChroma * 0.8f) return false;
+
+    const size_t n = static_cast<size_t>(w) * static_cast<size_t>(h);
+    std::vector<uint8_t> srcChroma(n);   // the pre-tone chroma tells neutral whites (eye holes) from tinted skin
+    std::vector<float> weighted(n * 3), weight(n);
+    for (size_t i = 0; i < n; ++i) {
+        const uint8_t* p = &rgba[i * 4];
+        srcChroma[i] = static_cast<uint8_t>(std::max({p[0], p[1], p[2]}) - std::min({p[0], p[1], p[2]}));
+        const float wt = skinToneWeight(p);
+        weight[i] = wt;
+        for (int c = 0; c < 3; ++c) weighted[i * 3 + c] = wt * p[c];
+    }
+    auto boxBlur = [&](const std::vector<float>& src, std::vector<float>& dst, int r) {
+        std::vector<double> integral(static_cast<size_t>(w + 1) * (h + 1), 0.0);
+        for (int y = 0; y < h; ++y) {
+            double row = 0.0;
+            for (int x = 0; x < w; ++x) {
+                row += src[static_cast<size_t>(y) * w + x];
+                integral[static_cast<size_t>(y + 1) * (w + 1) + (x + 1)] = integral[static_cast<size_t>(y) * (w + 1) + (x + 1)] + row;
+            }
+        }
+        dst.assign(n, 0.0f);
+        for (int y = 0; y < h; ++y) {
+            const int y0 = std::max(0, y - r), y1 = std::min(h - 1, y + r);
+            for (int x = 0; x < w; ++x) {
+                const int x0 = std::max(0, x - r), x1 = std::min(w - 1, x + r);
+                const double sum = integral[static_cast<size_t>(y1 + 1) * (w + 1) + (x1 + 1)] -
+                                   integral[static_cast<size_t>(y0) * (w + 1) + (x1 + 1)] -
+                                   integral[static_cast<size_t>(y1 + 1) * (w + 1) + x0] +
+                                   integral[static_cast<size_t>(y0) * (w + 1) + x0];
+                dst[static_cast<size_t>(y) * w + x] = static_cast<float>(sum / ((x1 - x0 + 1) * (y1 - y0 + 1)));
+            }
+        }
+    };
+    const int r = std::max(4, std::min(w, h) / 14);
+    std::vector<float> blurWeight(n), tmp(n);
+    boxBlur(weight, tmp, r);
+    boxBlur(tmp, blurWeight, r);
+    std::vector<float> blurC[3];
+    for (int c = 0; c < 3; ++c) {
+        std::vector<float> ch(n);
+        for (size_t i = 0; i < n; ++i) ch[i] = weighted[i * 3 + c];
+        boxBlur(ch, tmp, r);
+        boxBlur(tmp, blurC[c], r);
+    }
+    const float target[3] = {bodyTone.x, bodyTone.y, bodyTone.z};
+    for (size_t i = 0; i < n; ++i) {
+        if (blurWeight[i] < 0.01f) continue;
+        uint8_t* p = &rgba[i * 4];
+        for (int c = 0; c < 3; ++c) {
+            const float local = blurC[c][i] / blurWeight[i];
+            const float gain = std::min(2.2f, std::max(0.45f, target[c] / std::max(1.0f, local)));
+            p[c] = static_cast<uint8_t>(std::min(255.0f, std::max(0.0f, p[c] * gain + 0.5f)));
+        }
+    }
+    // Soft colour patches painted into the sheet (pink eye-socket rings and lip halos): pull light, modest-chroma
+    // skin pixels to the body skin hue at their own luminance while keeping some of the painted shading.
+    const float targetLum = 0.299f * target[0] + 0.587f * target[1] + 0.114f * target[2];
+    if (targetLum > 1.0f) {
+        auto smooth = [](float e0, float e1, float x) {
+            const float t = std::min(1.0f, std::max(0.0f, (x - e0) / (e1 - e0)));
+            return t * t * (3.0f - 2.0f * t);
+        };
+        for (size_t i = 0; i < n; ++i) {
+            uint8_t* p = &rgba[i * 4];
+            const float cur[3] = {static_cast<float>(p[0]), static_cast<float>(p[1]), static_cast<float>(p[2])};
+            const float mx = std::max({cur[0], cur[1], cur[2]}), mn = std::min({cur[0], cur[1], cur[2]});
+            const float lum = 0.299f * cur[0] + 0.587f * cur[1] + 0.114f * cur[2];
+            const float w = smooth(150.0f, 190.0f, lum) * (1.0f - smooth(50.0f, 72.0f, mx - mn)) *
+                            smooth(8.0f, 14.0f, static_cast<float>(srcChroma[i]));
+            if (w <= 0.001f) continue;
+            const float shade = targetLum + (lum - targetLum) * 0.35f;   // keep a hint of the painted shadow
+            const float k = std::max(0.0f, shade) / targetLum;
+            for (int c = 0; c < 3; ++c) {
+                const float to = std::min(255.0f, target[c] * k);
+                p[c] = static_cast<uint8_t>(std::min(255.0f, std::max(0.0f, cur[c] + (to - cur[c]) * w + 0.5f)));
+            }
+        }
+    }
+    return true;
+}
 
 class UnityMaskLookup : public MaskLookup {
 public:
@@ -2619,6 +3044,7 @@ Scene Assemble(const card::Card& card, resolve::Resolver& resolver, const Assemb
     }
     Overrides shapeOv;
     if (opt.applyShape) shapeOv = bodyShapeOverrides(card, resolver, *base, *base, opt.bodyRigPrefab, scene, opt);
+    const Mat4 headShapeParent = opt.applyShape ? headShapeParentWorld(*base, opt.bodyRigPrefab, opt.headAttachBone, opt.headRigPrefab, shapeOv) : Mat4{};
     const card::AbmxTable abmx = std::getenv("CARDBRIDGE_NO_ABMX") ? card::AbmxTable{} : card::LoadAbmx(card.extended);
     applyAbmx(shapeOv, *base, opt.bodyRigPrefab, abmx, outfit);
     applyProportionBoneScales(shapeOv, *base, opt.bodyRigPrefab, opt.proportionLayer);
@@ -2692,7 +3118,7 @@ Scene Assemble(const card::Card& card, resolve::Resolver& resolver, const Assemb
                 std::string hwhy;
                 auto hb = resolver.openBundle(hi, &hwhy);
                 if (hb) {
-                    if (opt.applyShape) headOv = headShapeOverrides(card, resolver, hi, *hb, *base, opt.headRigPrefab, headRoot, scene, opt);
+                    if (opt.applyShape) headOv = headShapeOverrides(card, resolver, hi, *hb, *base, opt.headRigPrefab, headShapeParent, scene, opt);
                     headAttachOverrides(attachOv, *hb, hi.assetName());
                     for (const auto& [name, o] : attachOv) headOv[name] = o;   // not slider-driven: the head model's own placement wins
                 }
@@ -4086,8 +4512,13 @@ Scene Assemble(const card::Card& card, resolve::Resolver& resolver, const Assemb
             // an empty black hole.)
             // A garment prefab holds one node per clothes state: n_top_a / n_bot_a is the worn state, b and c the pulled-off
             // ones (c = shorts or skirt hanging from one leg); an object inactive in the prefab is off in every state.
-            bool hiddenByDefault = !r.active || hiddenClothesState(path) || (!hiddenOptions.empty() && uf->isUnderGameObject(r.xformId, hiddenOptions)) ||
+            bool hiddenByDefault = !r.active || hiddenClothesState(path, ref.partId) || (!hiddenOptions.empty() && uf->isUnderGameObject(r.xformId, hiddenOptions)) ||
                                    (ref.group == "Head" && (contains(r.name, "namida") || contains(r.name, "gag_eye")));
+            if (std::getenv("CARDBRIDGE_DEBUG_PARTS"))
+                std::fprintf(stderr, "part %s renderer '%s' active=%d hiddenState=%d underHidden=%d -> %s\n", ref.partId.c_str(), r.name.c_str(),
+                             r.active ? 1 : 0, hiddenClothesState(path, ref.partId) ? 1 : 0,
+                             (!hiddenOptions.empty() && uf->isUnderGameObject(r.xformId, hiddenOptions)) ? 1 : 0,
+                             hiddenByDefault ? "SKIP" : "keep");
             if (hiddenByDefault) { skipped.push_back(r.name); continue; }
             // Debug aid: CARDBRIDGE_SKIP=name1,name2 leaves those renderers out (to find which mesh draws an artefact).
             if (const char* sk = std::getenv("CARDBRIDGE_SKIP")) {
@@ -4124,42 +4555,27 @@ Scene Assemble(const card::Card& card, resolve::Resolver& resolver, const Assemb
                 b.extraTex = faceOverlayTex;
                 b.runtime = faceOverlayColors;
             }
-            // Iris renderers: highlights (_overtex1 up, _overtex2 down), their colours, the tilt, and the iris / highlight placement the
-            // EyeLookMaterialControll computes from the card's pupil sliders with the gaze straight ahead.
+            // Iris renderers: highlights (_overtex1 up, _overtex2 down), their colours, the tilt, and the iris / highlight
+            // size the maker's pupil sliders set. The iris stays centred in the eye white as the card art draws it: the
+            // gaze offset the runtime EyeLookMaterialControll derives from those sliders is a camera-tracking effect and,
+            // baked in as a static _MainTex_ST shift, it pushed the irises off the middle of the eye whites.
             b.stOverride.clear();
             if (ref.group == "Head" && (r.name == "cf_Ohitomi_L02" || r.name == "cf_Ohitomi_R02")) {
                 const bool left = r.name == "cf_Ohitomi_L02";
                 auto lerp = [](float a, float bb, float t) { return a + (bb - a) * t; };
                 auto F = [&](const char* k, double def) { return static_cast<float>(faceV.at(k).asFloat(def)); };
-                const Value* ctl = nullptr;
-                std::vector<unity::MonoInfo> mbs = uf->monoBehavioursUnder(itemRoot);
-                for (const auto& mb : mbs) if (mb.className == "EyeLookMaterialControll" && mb.goId == r.goId) { ctl = &mb.fields; break; }
                 int hlUp = -1, hlDown = -1;
                 if (auto t = rowTexture(410, faceV.at("hlUpId").asInt(), "ChaFileFace.hlUpId", "EyeHiUpTex", "highlight up")) { auto c2 = t->rgba; hlUp = b.addSceneTexture(t->name, "eye highlight", t->width, t->height, std::move(c2)); }
                 if (auto t = rowTexture(411, faceV.at("hlDownId").asInt(), "ChaFileFace.hlDownId", "EyeHiDownTex", "highlight down")) { auto c2 = t->rgba; hlDown = b.addSceneTexture(t->name, "eye highlight", t->width, t->height, std::move(c2)); }
                 b.extraTex = {{"_overtex1", hlUp}, {"_overtex2", hlDown}};
                 b.runtime = {{"_overcolor1", vec4Of(faceV.at("hlUpColor"))}, {"_overcolor2", vec4Of(faceV.at("hlDownColor"))},
                              {"_rotation", Vec4{(left ? 1.0f : -1.0f) * lerp(0.02f, -0.02f, static_cast<float>(faceV.at("shapeValueFace").at(size_t(33)).asFloat(0.5))), 0, 0, 0}}};
-                if (ctl) {
-                    float offX = lerp(0.2f, -0.6f, F("pupilX", 0.5)) * (left ? 1.0f : -1.0f), offY = lerp(-0.5f, 0.5f, F("pupilY", 0.5));
-                    float sx = lerp(1.8f, -0.2f, F("pupilWidth", 0.9)), sy = lerp(1.8f, -0.2f, F("pupilHeight", 0.9));
-                    float hx = offX, hy = offY, mag = std::sqrt(hx * hx + hy * hy);
-                    if (mag > 1.0f) { hx /= mag; hy /= mag; }
-                    auto invLerp = [](float v) { return (v + 1.0f) * 0.5f; };
-                    float inW = static_cast<float>(ctl->at("InsideWait").asFloat()), outW = static_cast<float>(ctl->at("OutsideWait").asFloat());
-                    float upW = static_cast<float>(ctl->at("UpWait").asFloat()), dnW = static_cast<float>(ctl->at("DownWait").asFloat());
-                    float power = static_cast<float>(ctl->at("power").asFloat(0.001));
-                    float num = lerp(inW, outW, invLerp(hx)), num2 = lerp(dnW, upW, invLerp(hy));
-                    float num3 = lerp(1.0f, 5.0f, sx), num4 = lerp(1.0f, 5.0f, sy);
-                    auto clampf = [](float v, float lo, float hi) { return std::min(hi, std::max(lo, v)); };
-                    float vx = clampf(num * (power * num3), static_cast<float>(ctl->at("InsideLimit").asFloat()), static_cast<float>(ctl->at("OutsideLimit").asFloat()));
-                    float vy = clampf(num2 * (power * num4), static_cast<float>(ctl->at("UpLimit").asFloat()), static_cast<float>(ctl->at("DownLimit").asFloat()));
-                    float hlUpY = lerp(0.1f, -0.1f, F("hlUpY", 0.5)), hlDownY = lerp(0.1f, -0.1f, F("hlDownY", 0.5));
-                    b.stOverride = {{"_MainTex", Vec4{1 + sx, 1 + sy, vx - sx * 0.5f, vy - sy * 0.5f}},
-                                    {"_overtex1", Vec4{1 + sx, 1 + sy, vx - sx * 0.5f, vy + hlUpY - sy * 0.5f}},
-                                    {"_overtex2", Vec4{1 + sx, 1 + sy, vx - sx * 0.5f, vy + hlDownY - sy * 0.5f}}};
-                    if (std::getenv("CARDBRIDGE_DEBUG_EYE")) std::fprintf(stderr, "eye %s main_st %g %g %g %g up_st y %g down_st y %g\n", r.name.c_str(), 1 + sx, 1 + sy, vx - sx * 0.5f, vy - sy * 0.5f, vy + hlUpY - sy * 0.5f, vy + hlDownY - sy * 0.5f);
-                }
+                const float sx = lerp(1.8f, -0.2f, F("pupilWidth", 0.9)), sy = lerp(1.8f, -0.2f, F("pupilHeight", 0.9));
+                const float hlUpY = lerp(0.1f, -0.1f, F("hlUpY", 0.5)), hlDownY = lerp(0.1f, -0.1f, F("hlDownY", 0.5));
+                b.stOverride = {{"_MainTex", Vec4{1 + sx, 1 + sy, -sx * 0.5f, -sy * 0.5f}},
+                                {"_overtex1", Vec4{1 + sx, 1 + sy, -sx * 0.5f, hlUpY - sy * 0.5f}},
+                                {"_overtex2", Vec4{1 + sx, 1 + sy, -sx * 0.5f, hlDownY - sy * 0.5f}}};
+                if (std::getenv("CARDBRIDGE_DEBUG_EYE")) std::fprintf(stderr, "eye %s main_st %g %g %g %g up_st y %g down_st y %g\n", r.name.c_str(), 1 + sx, 1 + sy, -sx * 0.5f, -sy * 0.5f, hlUpY - sy * 0.5f, hlDownY - sy * 0.5f);
             }
             // The brow and lash shaders (toon_eyew) paint with the material's _Color, the texture only a mask, and the game's
             // ChangeSettingEyebrow/Eyeline puts the card's colour there at run time; the bundle's value is white, which baked the
@@ -4753,6 +5169,49 @@ Scene Assemble(const card::Card& card, resolve::Resolver& resolver, const Assemb
         exporter::RunCreateJobs(scene);
     }
     log("create materials done");
+    {   // Mod heads can carry a pre-painted face base (no colour mask -> cf_m_face_create's white default mask
+        // skips the skin tint) that is paler than the body skin. Equalise only that pale painted face to the
+        // body's own skin tone; the base game's masked faces and already matching painted faces are left alone.
+        auto mainTextureIndex = [&](const SceneMaterial& m) -> int {
+            int ti = -1;
+            for (const auto& tb : m.texProps) if (tb.name == "_MainTex") ti = tb.texture;
+            if (ti < 0) ti = m.texture;
+            return ti >= 0 && static_cast<size_t>(ti) < scene.textures.size() ? ti : -1;
+        };
+        Vec3 bodyTone{skinColor.x * 255.0f, skinColor.y * 255.0f, skinColor.z * 255.0f};
+        for (const auto& m : scene.materials) {
+            if (m.name != "cf_m_body" && m.name != "cm_m_body") continue;
+            const int ti = mainTextureIndex(m);
+            if (ti < 0) continue;
+            const auto& t = scene.textures[static_cast<size_t>(ti)];
+            Vec3 tone;
+            float lum = 0.0f;
+            if (meanSkinTone(t.rgba, t.width, t.height, tone, lum)) bodyTone = tone;
+            break;
+        }
+        auto isFaceSkinMaterial = [](const SceneMaterial& m) {
+            static const std::string prefix = "cf_m_face_";
+            if (m.name.compare(0, prefix.size(), prefix) != 0 || m.name.size() == prefix.size()) return false;
+            for (size_t i = prefix.size(); i < m.name.size(); ++i)
+                if (m.name[i] < '0' || m.name[i] > '9') return false;
+            return m.shader.find("skin") != std::string::npos || m.shader.find("Skin") != std::string::npos;
+        };
+        const size_t materialCount = scene.materials.size();
+        for (size_t mi = 0; mi < materialCount; ++mi) {
+            SceneMaterial& m = scene.materials[mi];
+            if (!isFaceSkinMaterial(m)) continue;
+            const int ti = mainTextureIndex(m);
+            if (ti < 0) continue;
+            SceneTexture copy = scene.textures[static_cast<size_t>(ti)];
+            if (!MatchPaleFaceSkinTone(copy.rgba, copy.width, copy.height, bodyTone)) continue;
+            copy.name += "_tone";
+            copy.pixelHash = Fnv1a64(copy.rgba.data(), copy.rgba.size());
+            scene.textures.push_back(std::move(copy));
+            const int ni = static_cast<int>(scene.textures.size()) - 1;
+            m.texture = ni;
+            for (auto& tb : m.texProps) if (tb.name == "_MainTex") tb.texture = ni;
+        }
+    }
     // A MaterialEditor MainTex edit on the shared KK/KKS eye material can carry an authored iris image. When the
     // card's own pupil row supplied the eye create job a real iris, that generated eye is the maker's eye and the
     // override is ignored: composing the whole authored eye into the result painted its lid over the iris quad (a
@@ -4832,6 +5291,9 @@ Scene Assemble(const card::Card& card, resolve::Resolver& resolver, const Assemb
             }
         }
     }
+    // The iris quad's raw UV centre is not necessarily the centre of the visible eye white (a mod head's face atlas
+    // sclera islands can sit higher than the hitomi quad it reuses). Centre the iris texture on the eye white itself.
+    CenterIrisOnEyeWhite(scene, opt.irisAutoCenter, opt.irisOffsetX, opt.irisOffsetY);
     // A garment whose UVs land entirely in discarded texels of its create-job atlas is invisible in the
     // game. Decide this once, from the authored texture and UVs, so the viewers and the PMX writer all
     // agree and no alpha-solidified black plate appears in the views that do not alpha-test.
@@ -5217,17 +5679,13 @@ bool Reshape(Scene& scene, const card::Card& card, resolve::Resolver& resolver, 
     Rig rig;
     Overrides shapeOv;
     if (opt.applyShape) shapeOv = bodyShapeOverrides(card, resolver, *base, *base, opt.bodyRigPrefab, scratch, opt);
+    const Mat4 headShapeParent = opt.applyShape ? headShapeParentWorld(*base, opt.bodyRigPrefab, opt.headAttachBone, opt.headRigPrefab, shapeOv) : Mat4{};
     const card::AbmxTable abmx = std::getenv("CARDBRIDGE_NO_ABMX") ? card::AbmxTable{} : card::LoadAbmx(card.extended);
     applyAbmx(shapeOv, *base, opt.bodyRigPrefab, abmx, outfit);
     applyProportionBoneScales(shapeOv, *base, opt.bodyRigPrefab, opt.proportionLayer);
     if (!addRigPrefab(scratch, rig, *base, opt.bodyRigPrefab, Mat4{}, -1, "rig", shapeOv.empty() ? nullptr : &shapeOv)) return false;
     Mat4 headBase;
     if (auto hw = rig.world.find(opt.headAttachBone); hw != rig.world.end()) headBase = hw->second;
-    // The head model hangs on the head rig's own root, not only on cf_s_head (see Assemble).
-    Mat4 headRoot = headBase;
-    if (const int64_t headRigRoot = base->findPrefabRoot(opt.headRigPrefab); headRigRoot)
-        if (const unity::Xform* hx = base->xform(headRigRoot))
-            headRoot = PrefabRootPlacement(headBase, hx->pos, hx->rot, hx->scl);
     const int headAttach = scratch.boneIndex(opt.headAttachBone);
     Overrides headOv;
     {
@@ -5240,7 +5698,7 @@ bool Reshape(Scene& scene, const card::Card& card, resolve::Resolver& resolver, 
                 std::string hwhy;
                 auto hb = resolver.openBundle(hi, &hwhy);
                 if (hb) {
-                    if (opt.applyShape) headOv = headShapeOverrides(card, resolver, hi, *hb, *base, opt.headRigPrefab, headRoot, scratch, opt);
+                    if (opt.applyShape) headOv = headShapeOverrides(card, resolver, hi, *hb, *base, opt.headRigPrefab, headShapeParent, scratch, opt);
                     Overrides attachOv;
                     headAttachOverrides(attachOv, *hb, hi.assetName());
                     for (const auto& [name, o] : attachOv) headOv[name] = o;   // not slider-driven: the head model's own placement wins

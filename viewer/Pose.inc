@@ -564,6 +564,15 @@ void TweakEdited(int id, bool released) {
         }
         return;
     }
+    if (id == kIrisAutoCenter || id == kIrisOffsetX || id == kIrisOffsetY) {
+        // Iris placement is part of the assembled eye ST, so the tweak takes effect on release with one reload.
+        if (released && !g.cardPath.empty()) {
+            Log("iris placement: auto " + std::string(g.tw.irisAutoCenter ? "on" : "off") + ", offset " +
+                std::to_string(static_cast<int>(g.tw.irisOffsetX)) + "% / " + std::to_string(static_cast<int>(g.tw.irisOffsetY)) + "% - reloading");
+            StartLoad(g.cardPath, -1, true);
+        }
+        return;
+    }
     if (IsLiveId(id)) { ApplyPoseLive(); return; }
     if (id == kSkinShade || id == kSkinShadeUnder || id == kSkinShadeTop || id == kSkinShadeWidth || id == kSkinAo ||
         id == kNipplePink || id == kNippleR || id == kNippleG || id == kNippleB) {
@@ -967,6 +976,9 @@ void StartLoad(const std::string& path, int outfit, bool keepTweaks = false) {
                 ao.skinShadeWidth = g.tw.skinShadeWidth;
                 ao.skinAo = g.tw.skinAo;
                 ao.faceMakeup = g.tw.faceMakeup;
+                ao.irisAutoCenter = g.tw.irisAutoCenter;
+                ao.irisOffsetX = g.tw.irisOffsetX;
+                ao.irisOffsetY = g.tw.irisOffsetY;
                 ao.autoCloth = g.autoCloth;
                 originalGarment = g.originalGarment;
                 if (std::fabs(g.tw.areola - g.tw.areolaCard) > 1e-4f) ao.areolaSize = g.tw.areola;

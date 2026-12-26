@@ -414,6 +414,10 @@ std::vector<TweakRow> BuildTweakRows(int tab) {
         rows.push_back({1, kSkinAo, "Koikatsu AO (base body normal + detail lines)", "Skin shading"});
         rows.push_back({1, kNoseRidge, "Nose ridge shading: 1 = as in the card, 0 = off, 2 = stronger", "Skin shading"});
         rows.push_back({1, kNoseRidgeOpacity, "Nose ridge opacity: 0 = invisible, 1 = fully visible", "Skin shading"});
+        rows.push_back({0, -1, "Eye placement: iris centred on the eye white; manual offsets are added after it", "Face"});
+        rows.push_back({2, kIrisAutoCenter, "Auto-centre iris on the eye white", "Face"});
+        rows.push_back({1, kIrisOffsetX, "Iris horizontal offset (%, + = right)", "Face"});
+        rows.push_back({1, kIrisOffsetY, "Iris vertical offset (%, + = up)", "Face"});
         rows.push_back({0, -1, "Face makeup: the card's 3D blush, paint highlights and gloss (0 = the flat portrait look)", "Face"});
         rows.push_back({1, kFaceMakeup, "Makeup strength", "Face"});
         rows.push_back({0, -1, "Translucent clothes: paint the see-through area on the garment", "Translucent clothes"});
@@ -585,6 +589,7 @@ bool TweakChanged(int id) {
     if (id == kBakeUpscalerModel) return g.upscaleUseEsrgan;
     if (id == kTransBrush) return g.transBrush;
     if (id == kTransErase) return g.transErase;
+    if (id == kIrisAutoCenter) return g.tw.irisAutoCenter;
     if (id == kNipplePink) return !g.tw.pinkNipples;
     return SliderFor(id, r) && std::fabs(r.Value() - r.def) > 1e-4f;
 }
@@ -599,6 +604,7 @@ bool AnyTweak() {
         TweakChanged(kNipplePink) || TweakChanged(kNippleR) ||
         TweakChanged(kNippleG) || TweakChanged(kNippleB) ||
         TweakChanged(kTransSize) || TweakChanged(kTransStrength) || g.transBrush) return true;
+    if (TweakChanged(kIrisOffsetX) || TweakChanged(kIrisOffsetY) || !g.tw.irisAutoCenter) return true;
     if (g.mat.IsDirty()) return true;
     for (float w : g.morphWeights) if (std::fabs(w) > 1e-4f) return true;   // a live blend shape of the exported PMX
     return false;
@@ -646,6 +652,7 @@ void ResetTweak(int id) {
         if (id == kTransBrush) g.transBrush = false; else g.transErase = false;
         TransSwitchChanged(id);   // the toggle reverts the bake at once (the paint is kept)
     }
+    else if (id == kIrisAutoCenter) g.tw.irisAutoCenter = true;
     else if (id == kNipplePink) g.tw.pinkNipples = true;
     else if (IsBodyMeasureId(id)) {   // a measurement row: restore the card's coupled sliders exactly (not a cm solve)
         const int measure = BodyMeasureIndexOf(id);

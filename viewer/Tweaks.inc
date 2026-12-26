@@ -203,6 +203,8 @@ bool SliderFor(int id, SliderRef& r) {
     if (id == kSkinShadeWidth) { r.v = &g.tw.skinShadeWidth; r.def = 0.6f; r.lo = 0.1f; r.hi = 2; r.step = 0.05f; return true; }
     if (id == kSkinAo) { r.v = &g.tw.skinAo; r.def = 0.85f; r.lo = 0; r.hi = 2; r.step = 0.05f; return true; }
     if (id == kFaceMakeup) { r.v = &g.tw.faceMakeup; r.def = 1.0f; r.lo = 0; r.hi = 1; r.step = 0.01f; r.percent = true; return true; }
+    if (id == kIrisOffsetX) { r.v = &g.tw.irisOffsetX; r.def = 0.0f; r.lo = -50.0f; r.hi = 50.0f; r.step = 1.0f; r.percent = false; r.fmt = "%+.0f%%"; return true; }
+    if (id == kIrisOffsetY) { r.v = &g.tw.irisOffsetY; r.def = 0.0f; r.lo = -50.0f; r.hi = 50.0f; r.step = 1.0f; r.percent = false; r.fmt = "%+.0f%%"; return true; }
     if (id == kNoseRidge) { r.v = &g.tw.noseRidge; r.def = 1.0f; r.lo = 0; r.hi = 2; r.step = 0.05f; r.percent = false; r.fmt = "%.2f"; return true; }
     if (id == kNoseRidgeOpacity) {
         r.get = [] { return g.tw.noseRidgeOpacity; };

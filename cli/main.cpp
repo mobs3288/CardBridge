@@ -249,6 +249,9 @@ void usage() {
         "                                             complements --skin-shade, never stacks with it\n"
         "             [--face-makeup F]             the card's 2D face makeup as it appears on the 3D face: 100 = the card (default),\n"
         "                                             0 = a clean, portrait-like face (blush, paint highlights, lip/eye-shadow and gloss fade)\n"
+        "             [--iris-offset-x F]           manual iris shift, percent of eye width (+ = screen right), added after auto-centering (default 0)\n"
+        "             [--iris-offset-y F]           manual iris shift, percent of eye height (+ = up), added after auto-centering (default 0)\n"
+        "             [--no-iris-center]            disable automatic iris-on-eye-white centering (only the manual offsets apply)\n"
         "             [--nipple-colour R,G,B]       nipple / areola tint, 0..255 each (default: a natural warm salmon-red)\n"
         "             [--card-nipples]              keep the card's own nipColor instead of the automatic pink tint\n"
         "             [--hide a,b] [--nude]          untick parts (outfit0.top,...) like the viewer's list: they are not\n"
@@ -958,6 +961,9 @@ int cmdConvert(const Args& a) {
     if (a.opt.count("skin-width")) ao.skinShadeWidth = std::clamp(static_cast<float>(std::atof(a.get("skin-width").c_str())), 0.1f, 2.0f);
     if (a.opt.count("skin-ao")) ao.skinAo = std::clamp(static_cast<float>(std::atof(a.get("skin-ao").c_str())), 0.0f, 2.0f);
     if (a.opt.count("face-makeup")) ao.faceMakeup = std::clamp(static_cast<float>(std::atof(a.get("face-makeup").c_str())) / 100.0f, 0.0f, 1.0f);
+    if (a.opt.count("iris-offset-x")) ao.irisOffsetX = std::clamp(static_cast<float>(std::atof(a.get("iris-offset-x").c_str())), -100.0f, 100.0f);
+    if (a.opt.count("iris-offset-y")) ao.irisOffsetY = std::clamp(static_cast<float>(std::atof(a.get("iris-offset-y").c_str())), -100.0f, 100.0f);
+    if (a.has("no-iris-center")) ao.irisAutoCenter = false;
     if (a.has("card-nipples")) {
         ao.nippleColour = Vec4{0, 0, 0, 0};   // keep the card's own nipColor
     } else if (a.opt.count("nipple-colour")) {
@@ -2078,7 +2084,7 @@ int main(int argc, char** argv) {
     argc = static_cast<int>(ptrs.size());
     argv = ptrs.data();
 #endif
-    Args a = parseArgs(argc, argv, {"overwrite", "minimal", "hashes", "json", "help", "version", "no-bake", "bake-flat", "bake-lit", "no-grade", "no-toon-ramp", "gpu-view", "nipple-inside", "nude", "apose", "tpose","unity-facing", "no-physics", "auto-cloth", "no-auto-cloth", "no-mmd-names", "gpu-bones", "gpu-bones-helpers", "no-jiggle-bust", "no-jiggle-butt", "jiggle-butt", "no-bra-physics", "replace-accessories", "card-nipples", "include-hidden", "with-hair-accessories", "with-abmx", "render-thumbnail", "no-mods", "lods", "normalize-head-proportions", "normalize-body-proportions", "normalize-face-proportions", "normalize-overall", "print-diagnostics", "fix-garment-intersections", "no-fix-garment-intersections", "refine", "auto", "geometric", "json-report", "no-textures", "allow-partial"});
+    Args a = parseArgs(argc, argv, {"overwrite", "minimal", "hashes", "json", "help", "version", "no-bake", "bake-flat", "bake-lit", "no-grade", "no-toon-ramp", "gpu-view", "nipple-inside", "no-iris-center", "nude", "apose", "tpose","unity-facing", "no-physics", "auto-cloth", "no-auto-cloth", "no-mmd-names", "gpu-bones", "gpu-bones-helpers", "no-jiggle-bust", "no-jiggle-butt", "jiggle-butt", "no-bra-physics", "replace-accessories", "card-nipples", "include-hidden", "with-hair-accessories", "with-abmx", "render-thumbnail", "no-mods", "lods", "normalize-head-proportions", "normalize-body-proportions", "normalize-face-proportions", "normalize-overall", "print-diagnostics", "fix-garment-intersections", "no-fix-garment-intersections", "refine", "auto", "geometric", "json-report", "no-textures", "allow-partial"});
     if (a.has("version")) { std::printf("cardbridge %s\n", kVersion); return 0; }
     if (a.positional.empty() || a.has("help")) { usage(); return a.has("help") ? 0 : 1; }
     const std::string& cmd = a.positional[0];
