@@ -361,7 +361,7 @@ void DumpTestLayout() {
     }
     j["view"] = nlohmann::json::object();
     if (L)
-        for (const char* name : {"cf_j_hand_L", "cf_j_hand_R", "cf_j_forearm01_L", "cf_j_arm00_L", "cf_j_head", "cf_j_hips", "cf_j_leg01_L"}) {
+        for (const char* name : {"cf_j_hand_L", "cf_j_hand_R", "cf_j_forearm01_L", "cf_j_forearm01_R", "cf_j_arm00_L", "cf_j_arm00_R", "cf_j_head", "cf_j_hips", "cf_j_leg01_L"}) {
             const int b = L->scene.boneIndex(name);
             if (b >= 0 && static_cast<size_t>(b) < g.boneScreen.size() && g.boneScreen[static_cast<size_t>(b)].first >= 0)
                 j["view"][name] = {static_cast<int>(g.boneScreen[static_cast<size_t>(b)].first) + kPanel, static_cast<int>(g.boneScreen[static_cast<size_t>(b)].second)};

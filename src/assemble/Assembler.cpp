@@ -1675,6 +1675,26 @@ struct Builder {
             if (accessoryMode) accessoryBone(uf, id, prefabRoot, placement, staticBone, partId);
             else itemBone(uf, id, prefabRoot, placement, partId);
         }
+        // addRenderer creates an item's own bones lazily in mesh bone-list order: a child listed before its parent is
+        // hung on the nearest body ancestor instead of it. Restore the prefab's own hierarchy from the transforms
+        // before the chains are grouped by it (an orphaned chain bone splits or drops the DynamicBone chain that
+        // drives the cloth). Walk to the nearest ancestor transform that is a scene bone, exactly like itemBone does.
+        if (!accessoryMode) {
+            const int fallbackParent = hairParent ? std::max(0, scene.boneIndex("cf_J_FaceUp_ty")) : 0;
+            std::set<std::string> repaired;
+            for (int64_t id : uf.subtree(prefabRoot)) {
+                const unity::Xform* x = uf.xform(id);
+                if (!x) continue;
+                const int bi = scene.boneIndex(x->name);
+                if (bi < 0 || scene.bones[static_cast<size_t>(bi)].source != partId || !repaired.insert(x->name).second) continue;
+                int parent = fallbackParent;
+                for (const unity::Xform* a = uf.xform(x->parent); a; a = uf.xform(a->parent)) {
+                    const int pi = scene.boneIndex(a->name);
+                    if (pi >= 0 && pi != bi) { parent = pi; break; }
+                }
+                scene.bones[static_cast<size_t>(bi)].parent = parent;
+            }
+        }
         addChains(uf, prefabRoot, partId, accessoryMode, noShake);
     }
 

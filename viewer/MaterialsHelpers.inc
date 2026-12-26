@@ -643,7 +643,7 @@ void ResetTweak(int id) {
     else if (id == kJiggleBust) g.jiggleBust = true;
     else if (id == kJiggleButt) g.jiggleButt = true;   // reset to the default (butt jiggle on)
     else if (id == kBraAwarePhysics) g.braAwarePhysics = true;   // default ON
-    else if (id == kAutoCloth) g.autoCloth = false;
+    else if (id == kAutoCloth) g.autoCloth = true;   // default ON
     else if (id == kOriginalGarment) g.originalGarment = true;
     else if (id == kBakeQuality) { g.bakeQuality = 0; BakeQualityChanged(); }
     else if (id == kBakeUpscale) g.upscaleTextures = false;

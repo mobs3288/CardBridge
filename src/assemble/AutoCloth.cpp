@@ -31,6 +31,18 @@ bool LimbBoneName(const std::string& name) {
     return false;
 }
 
+// The leg family alone. A garment cluster rooted on a leg bone is body-fit legwear (tights, stockings,
+// trousers): it is skinned down the leg and spans the knee, so its own bones pose it - never a swaying
+// cloth panel. Sleeves really do hang from arm bones, so arms stay eligible.
+bool LegBoneName(const std::string& name) {
+    std::string s;
+    s.reserve(name.size());
+    for (char c : name) s.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(c))));
+    static const char* const kKeys[] = {"thigh", "leg", "knee", "ankle", "foot", "toe"};
+    for (const char* k : kKeys) if (s.find(k) != std::string::npos) return true;
+    return false;
+}
+
 int nearestRigBone(const Scene& scene, Vec3 p) {
     int best = -1;
     float bestD = 1e30f;
@@ -69,12 +81,28 @@ int SynthesizeAutoCloth(Scene& scene, const std::function<void(const std::string
 
     std::set<std::string> hasAuthored;
     for (const auto& ch : scene.chains) hasAuthored.insert(ch.part);
+    const bool dbg = std::getenv("CARDBRIDGE_DEBUG_CLOTH") != nullptr;
+    if (dbg) {
+        for (size_t ci = 0; ci < scene.chains.size(); ++ci) {
+            const SceneChain& ch = scene.chains[ci];
+            std::fprintf(stderr, "clothdbg CHAIN[%zu] part=%s name=%s own=%d auto=%d damp=%.3f elas=%.3f stiff=%.3f inert=%.3f rad=%.3f grav(%.2f %.2f %.2f) bones=", ci, ch.part.c_str(), ch.name.c_str(), ch.characterOwn ? 1 : 0, ch.autoCloth ? 1 : 0,
+                         ch.damping, ch.elasticity, ch.stiffness, ch.inert, ch.radius, ch.gravity.x, ch.gravity.y, ch.gravity.z);
+            for (int b : ch.bones)
+                std::fprintf(stderr, " %s", b >= 0 && static_cast<size_t>(b) < scene.bones.size() ? scene.bones[static_cast<size_t>(b)].name.c_str() : "?");
+            std::fprintf(stderr, "\n");
+        }
+    }
     // Limb-ness inherited down the hierarchy (cf_s_arm01 sits under cf_j_arm00): cloth anchored on a
     // limb belongs to that limb, whatever slot it wears.
     std::vector<char> limb(scene.bones.size(), 0);
     for (size_t i = 0; i < scene.bones.size(); ++i)
         for (int b = static_cast<int>(i); b >= 0 && static_cast<size_t>(b) < scene.bones.size(); b = scene.bones[static_cast<size_t>(b)].parent)
             if (LimbBoneName(scene.bones[static_cast<size_t>(b)].name)) { limb[i] = 1; break; }
+    // Leg-family bones, inherited down the hierarchy too (cf_s_thigh01 hangs under the thigh joint).
+    std::vector<char> leg(scene.bones.size(), 0);
+    for (size_t i = 0; i < scene.bones.size(); ++i)
+        for (int b = static_cast<int>(i); b >= 0 && static_cast<size_t>(b) < scene.bones.size(); b = scene.bones[static_cast<size_t>(b)].parent)
+            if (LegBoneName(scene.bones[static_cast<size_t>(b)].name)) { leg[i] = 1; break; }
     // The limb group of every bone: its topmost limb ancestor, or -1 for the body. A chain rooted on a bone
     // inherits that bone's rigid transform, so only vertices whose own dominant bone is in the same limb
     // group can follow the chain 1:1 - anything else (a coat's torso panel next to a sleeve) keeps its
@@ -90,6 +118,61 @@ int SynthesizeAutoCloth(Scene& scene, const std::function<void(const std::string
         ScenePart& part = scene.parts[pi];
         if (part.underPiece || part.nudeSwitch) continue;
         if (part.group != "Accessories" && part.group != "Outfit") continue;
+        if (dbg) {
+            // Full inventory: every garment/accessory part, its authored chains and skinning bones, so a
+            // missing or unexpected chain can be traced to the data that caused it.
+            size_t nv = 0, bc[8] = {};
+            std::map<int, float> domW;
+            Vec3 lo{1e30f, 1e30f, 1e30f}, hi{-1e30f, -1e30f, -1e30f};
+            for (int mi : part.meshes) {
+                if (mi < 0 || static_cast<size_t>(mi) >= scene.meshes.size()) continue;
+                const auto& m = scene.meshes[static_cast<size_t>(mi)];
+                for (const auto& v : m.vertices) {
+                    ++nv;
+                    lo.x = std::min(lo.x, v.pos.x); lo.y = std::min(lo.y, v.pos.y); lo.z = std::min(lo.z, v.pos.z);
+                    hi.x = std::max(hi.x, v.pos.x); hi.y = std::max(hi.y, v.pos.y); hi.z = std::max(hi.z, v.pos.z);
+                    int dom = 0;
+                    for (int k = 1; k < 4; ++k) if (v.weight[k] > v.weight[dom]) dom = k;
+                    if (v.weight[dom] > 0.0f && v.bone[dom] >= 0 && static_cast<size_t>(v.bone[dom]) < scene.bones.size())
+                        domW[v.bone[dom]] += v.weight[dom];
+                }
+            }
+            (void)bc;
+            std::vector<std::pair<float, int>> top;
+            for (const auto& [b, w] : domW) top.push_back({w, b});
+            std::sort(top.begin(), top.end(), [](const auto& a, const auto& b) { return a.first > b.first; });
+            std::string dom;
+            for (size_t k = 0; k < top.size() && k < 8; ++k)
+                dom += " " + scene.bones[static_cast<size_t>(top[k].second)].name + "(" + std::to_string(static_cast<int>(top[k].first)) + ")";
+            int authN = 0;
+            std::string auth;
+            for (const auto& ch : scene.chains) {
+                if (ch.part != part.id) continue;
+                ++authN;
+                auth += " [" + ch.name + ":";
+                for (int b : ch.bones) auth += (b >= 0 && static_cast<size_t>(b) < scene.bones.size() ? " " + scene.bones[static_cast<size_t>(b)].name : " ?");
+                auth += "]";
+            }
+            std::fprintf(stderr, "clothdbg PART %s %s cat=%d verts=%zu bbox(%.2f %.2f %.2f)-(%.2f %.2f %.2f) authoredChains=%d%s dom:%s\n",
+                         part.id.c_str(), part.group.c_str(), part.category, nv, lo.x, lo.y, lo.z, hi.x, hi.y, hi.z, authN, auth.c_str(), dom.c_str());
+            for (size_t bi = 0; bi < scene.bones.size(); ++bi) {
+                const SceneBone& b = scene.bones[bi];
+                if (b.source != part.id) continue;
+                std::fprintf(stderr, "clothdbg   bone %s parent=%s pos(%.3f %.3f %.3f)\n", b.name.c_str(),
+                             b.parent >= 0 && static_cast<size_t>(b.parent) < scene.bones.size() ? scene.bones[static_cast<size_t>(b.parent)].name.c_str() : "-",
+                             b.pos.x, b.pos.y, b.pos.z);
+            }
+            for (const auto& ch : scene.chains) {
+                if (ch.part != part.id) continue;
+                std::fprintf(stderr, "clothdbg   chain %s bones:", ch.name.c_str());
+                for (int bb : ch.bones)
+                    if (bb >= 0 && static_cast<size_t>(bb) < scene.bones.size()) {
+                        const SceneBone& b = scene.bones[static_cast<size_t>(bb)];
+                        std::fprintf(stderr, " %s(%.3f %.3f %.3f)", b.name.c_str(), b.pos.x, b.pos.y, b.pos.z);
+                    }
+                std::fprintf(stderr, "\n");
+            }
+        }
         // Accessories: chest/back/waist/arm (shoulder coats, wings, capes) hang free
         // from their node. Garments: only loose tops/gloves/subparts - body-fit
         // brass/plants keep their authored skinning (no chains).
@@ -100,13 +183,13 @@ int SynthesizeAutoCloth(Scene& scene, const std::function<void(const std::string
         // and the slot's category says nothing about the cloth. The geometric hang test below - stricter for
         // Outfit garments - is what separates hanging cloth from body-fit wear.
         if (part.meshes.empty()) continue;
-        if (hasAuthored.count(part.id)) continue; // authored DynamicBone wins
+        if (hasAuthored.count(part.id)) { if (dbg) std::fprintf(stderr, "clothdbg skip %s: authored DynamicBone chain on this part\n", part.id.c_str()); continue; } // authored DynamicBone wins
         bool hasShapes = false;
         for (int mi : part.meshes) {
             if (mi < 0 || static_cast<size_t>(mi) >= scene.meshes.size()) continue;
             if (!scene.meshes[static_cast<size_t>(mi)].shapes.empty()) { hasShapes = true; break; }
         }
-        if (hasShapes) continue; // re-skinning would break morph offsets; cloth with blend shapes is rare
+        if (hasShapes) { if (dbg) std::fprintf(stderr, "clothdbg skip %s: mesh has blend shapes\n", part.id.c_str()); continue; } // re-skinning would break morph offsets; cloth with blend shapes is rare
 
         struct VRef { int mesh; size_t vert; };
         std::vector<VRef> all;
@@ -115,7 +198,7 @@ int SynthesizeAutoCloth(Scene& scene, const std::function<void(const std::string
             const auto& m = scene.meshes[static_cast<size_t>(mi)];
             for (size_t vi = 0; vi < m.vertices.size(); ++vi) all.push_back({mi, vi});
         }
-        if (all.size() < 80) continue; // small trinket (hat, glasses, ring): not hanging cloth
+        if (all.size() < 80) { if (dbg) std::fprintf(stderr, "clothdbg skip %s: %zu verts < 80\n", part.id.c_str(), all.size()); continue; } // small trinket (hat, glasses, ring): not hanging cloth
 
         // Anchor for hang measurement.
         int partAnchorBone = -1;
@@ -142,7 +225,10 @@ int SynthesizeAutoCloth(Scene& scene, const std::function<void(const std::string
         }
         // Hanging cloth is tied to the body, not to a limb: a shoe anchored at the shin is body-fit
         // wear (its own bones pose it), never a swaying panel.
-        if (part.group == "Outfit" && limb[static_cast<size_t>(partAnchorBone)]) continue;
+        if (part.group == "Outfit" && limb[static_cast<size_t>(partAnchorBone)]) {
+            if (dbg) std::fprintf(stderr, "clothdbg skip %s: part anchor %s is a limb bone\n", part.id.c_str(), scene.bones[static_cast<size_t>(partAnchorBone)].name.c_str());
+            continue;
+        }
 
         float minY = 1e30f, sideMax = 0;
         for (const auto& r : all) {
@@ -152,9 +238,12 @@ int SynthesizeAutoCloth(Scene& scene, const std::function<void(const std::string
             sideMax = std::max(sideMax, std::sqrt(dx * dx + dz * dz));
         }
         const float hangDepth = anchorPos.y - minY;
-        if (std::getenv("CARDBRIDGE_DEBUG_CLOTH")) std::fprintf(stderr, "clothdbg %s cat=%d verts=%zu anchor=%s (%.2f %.2f %.2f) minY=%.2f hang=%.2f side=%.2f\n",
-            part.id.c_str(), part.category, all.size(), partAnchorBone >= 0 && static_cast<size_t>(partAnchorBone) < scene.bones.size() ? scene.bones[static_cast<size_t>(partAnchorBone)].name.c_str() : "?", anchorPos.x, anchorPos.y, anchorPos.z, minY, hangDepth, sideMax);
-        if (hangDepth < 0.07f && sideMax < 0.10f) continue; // nothing hangs
+        if (dbg) std::fprintf(stderr, "clothdbg %s cat=%d verts=%zu anchor=%s (%.2f %.2f %.2f) minY=%.2f hang=%.2f side=%.2f hanging=%zu\n",
+            part.id.c_str(), part.category, all.size(),
+            partAnchorBone >= 0 && static_cast<size_t>(partAnchorBone) < scene.bones.size() ? scene.bones[static_cast<size_t>(partAnchorBone)].name.c_str() : "?",
+            anchorPos.x, anchorPos.y, anchorPos.z, minY, hangDepth, sideMax,
+            [&] { size_t n = 0; for (const auto& r : all) { const Vec3 p = scene.meshes[static_cast<size_t>(r.mesh)].vertices[r.vert].pos; const float dy = anchorPos.y - p.y; const float dx = p.x - anchorPos.x, dz = p.z - anchorPos.z; const float h = std::sqrt(dx * dx + dz * dz); const bool hg = part.group == "Outfit" ? ((h > 0.20f) || (dy > 0.25f && h > 0.14f) || (dy > 0.30f && h > 0.12f)) : (dy > 0.04f || h > 0.09f); n += hg ? 1 : 0; } return n; }());
+        if (hangDepth < 0.07f && sideMax < 0.10f) { if (dbg) std::fprintf(stderr, "clothdbg skip %s: nothing hangs (hang=%.2f side=%.2f)\n", part.id.c_str(), hangDepth, sideMax); continue; } // nothing hangs
 
         struct HV { int mesh; size_t vert; Vec3 pos; };
         std::vector<HV> hanging;
@@ -174,7 +263,10 @@ int SynthesizeAutoCloth(Scene& scene, const std::function<void(const std::string
             }
             if (hang) hanging.push_back({r.mesh, r.vert, p});
         }
-        if (hanging.size() < 50 || hanging.size() < static_cast<size_t>(static_cast<float>(all.size()) * 0.04f)) continue;
+        if (hanging.size() < 50 || hanging.size() < static_cast<size_t>(static_cast<float>(all.size()) * 0.04f)) {
+            if (dbg) std::fprintf(stderr, "clothdbg skip %s: hanging %zu/%zu below threshold\n", part.id.c_str(), hanging.size(), all.size());
+            continue;
+        }
 
         // Split hanging verts into clusters (left / right / mid). Deterministic
         // and universal: kimono sleeves split left/right, shoulder-coat back
@@ -233,9 +325,12 @@ int SynthesizeAutoCloth(Scene& scene, const std::function<void(const std::string
             // sleeves and tails live in the left/right clusters.
             if (part.group == "Outfit" && part.category == 105) {
                 const std::string& suf = cl.suffix;
-                if (suf.rfind("mid", 0) == 0 || suf.rfind("fall", 0) == 0) continue; // left/right only; back tails live on bottom/accessory
+                if (suf.rfind("mid", 0) == 0 || suf.rfind("fall", 0) == 0) { if (dbg) std::fprintf(stderr, "clothdbg skip %s cluster %s: top-garment centre (%zu verts)\n", part.id.c_str(), suf.c_str(), cl.verts.size()); continue; } // left/right only; back tails live on bottom/accessory
             }
-            if (cl.verts.size() < 30 || static_cast<float>(cl.verts.size()) < 0.08f * hN) continue;
+            if (cl.verts.size() < 30 || static_cast<float>(cl.verts.size()) < 0.08f * hN) {
+                if (dbg) std::fprintf(stderr, "clothdbg skip %s cluster %s: %zu verts too small (hN=%.0f)\n", part.id.c_str(), cl.suffix.c_str(), cl.verts.size(), hN);
+                continue;
+            }
             // Top (nearest anchor) and tip (farthest) centroids.
             std::vector<size_t> order(cl.verts.size());
             for (size_t i = 0; i < order.size(); ++i) order[i] = i;
@@ -250,7 +345,7 @@ int SynthesizeAutoCloth(Scene& scene, const std::function<void(const std::string
             tip = tip * (1.0f / topN);
             Vec3 dir = sub(tip, top);
             const float clen = len(dir);
-            if (clen < 0.09f) continue; // not a hang, a smudge
+            if (clen < 0.09f) { if (dbg) std::fprintf(stderr, "clothdbg skip %s cluster %s: chain length %.3f < 0.09\n", part.id.c_str(), cl.suffix.c_str(), clen); continue; } // not a hang, a smudge
             Vec3 unit = dir * (1.0f / clen);
 
             int clusterAnchor = partAnchorBone;
@@ -276,7 +371,11 @@ int SynthesizeAutoCloth(Scene& scene, const std::function<void(const std::string
                 if (nb >= 0) clusterAnchor = nb;
             }
             if (clusterAnchor < 0) continue;
-            if (std::getenv("CARDBRIDGE_DEBUG_CLOTH")) std::fprintf(stderr, "clothdbg %s cluster %s: %zu verts anchor %s (%.2f %.2f %.2f) top(%.2f %.2f %.2f) tip(%.2f %.2f %.2f)\n",
+            if (part.group == "Outfit" && leg[static_cast<size_t>(clusterAnchor)]) {
+                if (dbg) std::fprintf(stderr, "clothdbg skip %s cluster %s: anchor %s is a leg bone (body-fit legwear)\n", part.id.c_str(), cl.suffix.c_str(), scene.bones[static_cast<size_t>(clusterAnchor)].name.c_str());
+                continue;
+            }
+            if (dbg) std::fprintf(stderr, "clothdbg %s cluster %s: %zu verts anchor %s (%.2f %.2f %.2f) top(%.2f %.2f %.2f) tip(%.2f %.2f %.2f)\n",
                 part.id.c_str(), cl.suffix.c_str(), cl.verts.size(), scene.bones[static_cast<size_t>(clusterAnchor)].name.c_str(),
                 scene.bones[static_cast<size_t>(clusterAnchor)].pos.x, scene.bones[static_cast<size_t>(clusterAnchor)].pos.y, scene.bones[static_cast<size_t>(clusterAnchor)].pos.z,
                 top.x, top.y, top.z, tip.x, tip.y, tip.z);
@@ -350,7 +449,7 @@ int SynthesizeAutoCloth(Scene& scene, const std::function<void(const std::string
             // height projects onto: a coat wraps the body, so a front panel
             // must not be driven by a back bone.
             float maxOff = 0.0f, sumOff = 0.0f;
-            int skinned = 0;
+            int skinned = 0, skipFar = 0, skipLimb = 0, skipBad = 0;
             for (const auto& hv : cl.verts) {
                 int targetLocal = 0;
                 float bestD = 1e30f;
@@ -362,20 +461,20 @@ int SynthesizeAutoCloth(Scene& scene, const std::function<void(const std::string
                 const float wAuto = smooth01(t) * 0.25f;
                 // Cloth weights only where the chain actually runs through the cloth: a vertex
                 // 20 cm+ from every band keeps its authored skinning instead of being dragged.
-                if (bestD > 0.15f * 0.15f) continue;
+                if (bestD > 0.15f * 0.15f) { ++skipFar; continue; }
                 const int autoIdx = chainBones[static_cast<size_t>(targetLocal)];
                 SceneVertex& v = scene.meshes[static_cast<size_t>(hv.mesh)].vertices[hv.vert];
                 int oldBones[4]; float oldW[4]; Vec3 oldL[4], oldNL[4];
                 for (int k = 0; k < 4; ++k) { oldBones[k] = v.bone[k]; oldW[k] = v.weight[k]; oldL[k] = v.local[k]; oldNL[k] = v.nlocal[k]; }
                 bool bad = false;
                 for (int k = 0; k < 4; ++k) if (oldW[k] > 0 && (oldBones[k] < 0 || static_cast<size_t>(oldBones[k]) >= scene.bones.size())) bad = true;
-                if (bad) continue;
+                if (bad) { ++skipBad; continue; }
                 // Same limb group as the chain root, or untouched: see limbRoot above.
                 int dom = 0;
                 for (int k = 1; k < 4; ++k) if (oldW[k] > oldW[dom]) dom = k;
                 const int domBone = oldBones[dom];
-                if (domBone < 0 || static_cast<size_t>(domBone) >= scene.bones.size()) continue;
-                if (limbRoot[static_cast<size_t>(domBone)] != limbRoot[static_cast<size_t>(clusterAnchor)]) continue;
+                if (domBone < 0 || static_cast<size_t>(domBone) >= scene.bones.size()) { ++skipBad; continue; }
+                if (limbRoot[static_cast<size_t>(domBone)] != limbRoot[static_cast<size_t>(clusterAnchor)]) { ++skipLimb; continue; }
                 const Mat4 invAuto = inverse(scene.bones[static_cast<size_t>(autoIdx)].world);
                 float sum = 0.0f;
                 for (int k = 0; k < 4; ++k) sum += oldW[k];
@@ -392,9 +491,10 @@ int SynthesizeAutoCloth(Scene& scene, const std::function<void(const std::string
                 sumOff += off;
                 ++skinned;
             }
-            if (std::getenv("CARDBRIDGE_DEBUG_CLOTH") && skinned > 0)
-                std::fprintf(stderr, "clothdbg %s cluster %s: %d verts, band distance mean %.3f max %.3f\n",
-                             part.id.c_str(), cl.suffix.c_str(), skinned, sumOff / static_cast<float>(skinned), maxOff);
+            if (dbg && skinned + skipFar + skipLimb + skipBad > 0)
+                std::fprintf(stderr, "clothdbg %s cluster %s: reweighted %d/%zu verts (skip far %d, limb-group %d, invalid %d), band distance mean %.3f max %.3f\n",
+                             part.id.c_str(), cl.suffix.c_str(), skinned, cl.verts.size(), skipFar, skipLimb, skipBad,
+                             skinned > 0 ? sumOff / static_cast<float>(skinned) : 0.0f, maxOff);
         }
         if (partPatched) {
             ++partsPatched;

@@ -6051,6 +6051,119 @@ void unitTests() {
         (void)bonesBefore;
     });
 
+    test("auto cloth: body-fit legwear (leg-anchored clusters) is never reweighted", [] {
+        using namespace assemble;
+        Scene s;
+        auto add = [&](const char* name, int parent, Vec3 pos) {
+            SceneBone b; b.name = name; b.parent = parent; b.pos = pos; b.source = "rig";
+            b.world = Mat4::TRS(pos, Quat{}, Vec3{1, 1, 1});
+            s.bones.push_back(b); return static_cast<int>(s.bones.size()) - 1;
+        };
+        const int spine01 = add("cf_s_spine01", -1, {0, 1.05f, 0});
+        const int thighL = add("cf_s_thigh01_L", spine01, {-0.10f, 0.85f, 0});
+        const int thighR = add("cf_s_thigh01_R", spine01, {0.10f, 0.85f, 0});
+        ScenePart part; part.id = "outfit0.bottom"; part.group = "Outfit"; part.category = 106;
+        part.status = "resolved-mod"; part.includeInExport = true;
+        const int partIdx = static_cast<int>(s.parts.size());
+        s.parts.push_back(part);
+        SceneMesh mesh; mesh.name = "tights"; mesh.part = partIdx; mesh.reshapable = true;
+        auto addVert = [&](Vec3 pos, int bone) {
+            SceneVertex v; v.pos = pos; v.normal = {0, 0, 1};
+            for (int k = 0; k < 4; ++k) { v.bone[k] = bone; v.weight[k] = k == 0 ? 1.0f : 0.0f; v.local[k] = inverse(s.bones[static_cast<size_t>(bone)].world).point(pos); v.nlocal[k] = {0, 0, 1}; }
+            mesh.vertices.push_back(v);
+        };
+        // Waistband: the top of the mesh, tied to the torso (part anchor = cf_s_spine01).
+        for (int i = 0; i < 120; ++i) addVert({-0.05f + 0.10f * (i % 6) / 5.0f, 1.02f + 0.04f * (i / 6 % 5) / 4.0f, -0.04f + 0.08f * (i / 30 % 4) / 3.0f}, spine01);
+        // Tights legs: below the waist and 13 cm off the midline, dominated by the thigh bones - the
+        // body-fit shell the old geometric hang test mistook for two hanging panels.
+        for (int i = 0; i < 60; ++i) {
+            const float y = 0.80f - 0.40f * static_cast<float>(i) / 59.0f;
+            addVert({-0.13f, y, 0.0f}, thighL);
+            addVert({0.13f, y, 0.0f}, thighR);
+        }
+        const int meshIdx = static_cast<int>(s.meshes.size());
+        s.meshes.push_back(mesh);
+        s.parts[static_cast<size_t>(partIdx)].meshes.push_back(meshIdx);
+        std::vector<std::array<int, 4>> bonesBefore;
+        std::vector<std::array<float, 4>> weightsBefore;
+        for (const auto& v : s.meshes[static_cast<size_t>(meshIdx)].vertices) {
+            std::array<int, 4> b{}; std::array<float, 4> w{};
+            for (int k = 0; k < 4; ++k) { b[static_cast<size_t>(k)] = v.bone[k]; w[static_cast<size_t>(k)] = v.weight[k]; }
+            bonesBefore.push_back(b); weightsBefore.push_back(w);
+        }
+        const int made = SynthesizeAutoCloth(s);
+        CHECK(made == 0);
+        CHECK(s.chains.empty());
+        for (size_t i = 0; i < bonesBefore.size(); ++i) {
+            const SceneVertex& v = s.meshes[static_cast<size_t>(meshIdx)].vertices[i];
+            for (int k = 0; k < 4; ++k)
+                CHECK(v.bone[k] == bonesBefore[i][static_cast<size_t>(k)] && v.weight[k] == weightsBefore[i][static_cast<size_t>(k)]);
+        }
+    });
+
+    test("auto cloth: a reweighted sleeve stays identical to auto cloth off in the A-pose rest", [] {
+        using namespace assemble;
+        Scene s;
+        auto add = [&](const char* name, int parent, Vec3 pos) {
+            SceneBone b; b.name = name; b.parent = parent; b.pos = pos; b.source = "rig";
+            b.world = Mat4::TRS(pos, Quat{}, Vec3{1, 1, 1});
+            s.bones.push_back(b); return static_cast<int>(s.bones.size()) - 1;
+        };
+        const int chest = add("cf_j_chest01", -1, {0, 1.30f, 0});
+        const int spine03 = add("cf_s_spine03", chest, {0, 1.35f, 0});
+        const int arm = add("cf_j_arm00_L", chest, {-0.15f, 1.30f, 0});
+        add("cf_j_forearm01_L", arm, {-0.45f, 1.25f, 0});
+        const int armShape = add("cf_s_arm01_L", arm, {-0.25f, 1.29f, 0});
+        ScenePart part; part.id = "outfit0.garment"; part.group = "Outfit"; part.category = 108;
+        part.status = "resolved-mod"; part.includeInExport = true;
+        const int partIdx = static_cast<int>(s.parts.size());
+        s.parts.push_back(part);
+        SceneMesh mesh; mesh.name = "sleeve"; mesh.part = partIdx; mesh.reshapable = true;
+        auto addVert = [&](Vec3 pos, int bone) {
+            SceneVertex v; v.pos = pos; v.normal = {0, 0, 1};
+            for (int k = 0; k < 4; ++k) { v.bone[k] = bone; v.weight[k] = k == 0 ? 1.0f : 0.0f; v.local[k] = inverse(s.bones[static_cast<size_t>(bone)].world).point(pos); v.nlocal[k] = {0, 0, 1}; }
+            mesh.vertices.push_back(v);
+        };
+        // Torso top: sets a body part anchor.
+        for (int i = 0; i < 100; ++i) addVert({-0.05f + 0.10f * (i % 5) / 4.0f, 1.34f + 0.02f * (i / 5 % 5) / 4.0f, -0.04f + 0.08f * (i / 25 % 4) / 3.0f}, spine03);
+        // A sleeve sticking out along the arm: hanging, limb-skinned.
+        for (int i = 0; i < 150; ++i) {
+            const float t = static_cast<float>(i % 50) / 49.0f;
+            addVert({-0.24f - 0.26f * t, 1.24f + 0.06f * static_cast<float>(i / 50) / 2.0f, 0.0f}, armShape);
+        }
+        const int meshIdx = static_cast<int>(s.meshes.size());
+        s.meshes.push_back(mesh);
+        s.parts[static_cast<size_t>(partIdx)].meshes.push_back(meshIdx);
+        const Scene before = s;
+        const int made = SynthesizeAutoCloth(s);
+        CHECK(made >= 1);
+        CHECK(!s.chains.empty());
+        bool anyAuto = false;
+        for (const auto& c : s.chains) if (c.autoCloth) anyAuto = true;
+        CHECK(anyAuto);
+        // The A-pose rest (arm lowered 40 degrees): every vertex lands exactly where it did without auto cloth.
+        Pose pose;
+        MakeAPose(s, 40.0f, pose.base);
+        CHECK(!pose.empty());
+        const std::vector<Mat4> skinOn = SkinMatrices(s, pose), skinOff = SkinMatrices(before, pose);
+        float worst = 0.0f;
+        for (size_t vi = 0; vi < s.meshes[static_cast<size_t>(meshIdx)].vertices.size(); ++vi) {
+            const Vec3 a = SkinPoint(s.meshes[static_cast<size_t>(meshIdx)].vertices[vi], skinOn);
+            const Vec3 b = SkinPoint(before.meshes[static_cast<size_t>(meshIdx)].vertices[vi], skinOff);
+            worst = std::max(worst, std::sqrt((a.x - b.x) * (a.x - b.x) + (a.y - b.y) * (a.y - b.y) + (a.z - b.z) * (a.z - b.z)));
+        }
+        CHECK(worst < 1e-4f);
+        // And the live physics preview at that rest pose does not drift either (zero gravity, rest overlaps skipped).
+        std::vector<Mat4> pw = BoneWorlds(s, pose);
+        PhysicsSim sim;
+        sim.Reset(s, pw, true, true, JiggleSettings{});
+        CHECK(sim.particleCount() >= 2);
+        std::vector<Mat4> skin(s.bones.size());
+        bool moved = false;
+        for (int step = 0; step < 120; ++step) moved = sim.Step(s, pw, 1, skin) || moved;
+        CHECK(!moved);
+    });
+
     // ---- proportion correction tests (no game bundles needed) ----
     auto makePropCard = [&]() {
         card::Card c;
