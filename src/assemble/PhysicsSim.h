@@ -57,6 +57,8 @@ private:
         float restLen = 0.0f;
         Vec3 pos, prev;
         Mat4 world;               // the bone's simulated world matrix
+        Mat4 delta;               // cloth only: rotation from this link's arm-following rest direction to its simulated direction, so
+                                  // the rest of the chain follows the parent link's simulated rotation (a joint, like the PMX export)
     };
     struct Chain {
         size_t scene = 0;         // index into Scene::chains
@@ -65,6 +67,8 @@ private:
         bool primed = false;
         bool jiggle = false;       // the body's own bust / butt chain: a shake hits it harder than hair
         bool hair = false;         // a hair chain: meets only the fitted collider channel, never the cloth-sized game colliders
+        bool cloth = false;        // an authored garment chain: hangs under world gravity with joint-relative rest (see StepGeneric);
+                                   // synthesized auto-cloth chains stay inertia-only so auto cloth at rest equals auto cloth off
         std::vector<char> skipColliders;   // colliders the chain starts inside at rest (its own rest pose is not a collision)
         float envelopeScale = 1.0f;   // a jiggle chain: how wide its swing is, the intensity (see Reset)
     };

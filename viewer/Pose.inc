@@ -264,9 +264,12 @@ void ShakePhysics() {
 void PhysicsTick() {
     if (!g.physics) return;
     const double now = NowMs();
-    const double dt = std::min(0.25, g.physicsLast > 0.0 ? (now - g.physicsLast) / 1000.0 : 0.0);
+    double dt = std::min(0.25, g.physicsLast > 0.0 ? (now - g.physicsLast) / 1000.0 : 0.0);
     g.physicsLast = now;
     if (!g.physicsMoving && !g.physicsKick) return;   // everything has settled: nothing to draw
+    // A kick (physics switched on, a bone moved, a pose loaded) must actually advance the sim: a first tick shorter than the fixed
+    // 1/60 s step would otherwise step nothing, report "not moving" and stop the preview before it ever started.
+    if (g.physicsKick && dt < 1.0 / 60.0) dt = 1.0 / 60.0;
     g.physicsKick = false;
     ApplyPoseLive(dt);
 }

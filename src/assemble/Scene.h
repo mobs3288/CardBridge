@@ -365,6 +365,41 @@ struct SceneChain {
     Vec3 gravity, force;
 };
 
+// Cloth softens the component's zero-gravity shape memory: a Koikatsu garment component's elasticity is tuned to spring a link
+// back to its authored drape in a game with no world gravity, and at full strength it fights gravity so hard a raised sleeve
+// only sags a few degrees. Real cloth bends far more freely; the same fractional scale keeps a card's relative looseness/stiffness
+// while letting gravity actually make garments hang. Used by the viewer's cloth preview (the PMX spring is sized by inertia).
+inline constexpr float kGarmentClothSpringScale = 0.10f;
+
+// A garment's cloth bend per link, radians: the game's DynamicBone stiffness lets a particle stray up to 2 asin(1 - stiffness)
+// of a bone length from its rest place. In the game that stop surrounds the bone-fixed rest pose, so a raised arm carries the
+// whole cone with it; as a joint between consecutive links under world gravity that angle pinned the first links along a raised
+// arm (a rigid arch before the droop). Cloth folds over a wider arc (gain 3.4, capped at ~155 degrees per link) so it hangs from
+// its anchor and curves smoothly along the sleeve, while a stiff card (stiffness near 1) still keeps a tight envelope.
+inline constexpr float kGarmentClothBendGain = 3.4f;
+inline constexpr float kGarmentClothMaxBend = 2.7f;
+inline float GarmentClothBendRad(float stiffness) {
+    const float s = std::min(1.0f, std::max(0.0f, stiffness));
+    return std::min(kGarmentClothMaxBend, std::max(0.05f, kGarmentClothBendGain * 2.0f * std::asin(1.0f - s)));
+}
+
+// Cloth shape memory (the bend spring) grows with the component's stiffness so a stiff card holds its authored shape under
+// gravity, normalised so the common 0.6 stiffness keeps the single cloth spring scale (seen from 0.6: 0.95 is ~6.3x stiffer,
+// 0.3 is ~16x softer, floored so a card's elasticity never vanishes).
+inline float GarmentClothSpringScale(float stiffness) {
+    const float s = std::min(1.0f, std::max(0.0f, stiffness));
+    const float rel = s / 0.6f;
+    return kGarmentClothSpringScale * std::min(8.0f, std::max(0.15f, rel * rel * rel * rel));
+}
+
+// Cloth that hangs under full world gravity settles in one smooth fall instead of ringing like a pendulum: the card's
+// damping was authored against bone-locked rest springs (no gravity), so the gravity-driven cloth gets a firmer velocity
+// decay (per 1/60 s step in the preview; the same fraction feeds the PMX body damping).
+inline constexpr float kGarmentClothDampingScale = 1.6f;
+inline float GarmentClothDamping(float damping) {
+    return std::min(0.95f, std::max(0.0f, damping) * kGarmentClothDampingScale);
+}
+
 // The side a bone belongs to, from the game's suffix convention (cf_s_bnip02_L, cf_s_siri_R2): +1 left, -1 right, 0 neither.
 // Shared by the preview's jiggle and the PMX export so the two sides can breathe independently but stay coordinated.
 inline int BoneSideSign(const std::string& name) {

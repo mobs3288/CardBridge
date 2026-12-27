@@ -87,6 +87,11 @@ public:
             }
     }
 
+    // Poses a kinematic body (turns it about its own centre): e.g. the arm bone carrying a sleeve's anchor into a raised-arm pose.
+    void rotateKinematic(size_t index, double angle) {
+        if (index < bodies_.size() && !bodies_[index].dynamic) bodies_[index].angle = angle;
+    }
+
     // One 1/60 s frame (four substeps).
     void step() {
         const double dt = frame_ / 4.0;

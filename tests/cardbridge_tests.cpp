@@ -4590,10 +4590,13 @@ void unitTests() {
             CHECK(tRef <= tSim * 3 + 60);                           // in the same time as the sim, give or take a factor
             bool anyLocked = false;   // a joint gravity would push onto its stop is written locked (zero range): the planar reference's soft stop cannot model that
             for (const auto& j : back.joints) anyLocked = anyLocked || j.rotUpper.z == 0.0f;
-            CHECK(anyLocked || maxAngle < 2.5);   // the reference's stop only removes the velocity into the 0.6 rad limit, so it leaks: this only catches an explosion                                  // at most a little past the widest limit (1.5 rad; the reference stop is soft)
+            // Cloth joints are wide (up to kGarmentClothMaxBend) so a chain can hang from a raised arm; the reference's stop only
+            // removes the velocity into the limit, so a hard yank can overshoot it by a fraction of the wide range. An explosion or
+            // a wrapped joint would exceed it. (A locked joint never rotates at all.)
+            CHECK(anyLocked || maxAngle < kGarmentClothMaxBend * 1.3f);
         }
 
-        {   // a strand that stands out sideways droops under gravity, but only as far as its stiffness allows
+        {   // a garment cloth strand standing out sideways hangs under gravity like real cloth: the joints are free to fold, not welded rigid
             Scene s;
             s.bones.push_back({"head", -1, {0, 1.2f, 0}, "rig"});
             for (int i = 0; i < 4; ++i) s.bones.push_back({"b" + std::to_string(i), i == 0 ? 0 : i, {0.1f * float(i), 1.2f, 0}, "rig"});
@@ -4613,9 +4616,10 @@ void unitTests() {
             for (int f = 0; f < 900; ++f) ref.step();
             const double tipDrop = (back.bodies[0].pos.y - ref.jointPoint(ref.pinCount() - 1).y) / scale;   // below where the anchor stands, metres
             if (g_verbose) std::printf("  ribbon droop: tip %.3f m below its rest height over a strand of 0.3 m, speed %.4f\n", tipDrop, ref.speed());
-            bool locked = true;   // as loose as it gets, standing out sideways: gravity beats the spring, so every joint is written locked
+            bool locked = true;
             for (const auto& j : back.joints) locked = locked && j.rotUpper.z == 0.0f && j.rotLower.z == 0.0f;
-            CHECK(locked || (tipDrop > 0.0 && tipDrop < 0.15 && ref.speed() < 0.05));
+            CHECK(!locked);                                               // cloth joints are never welded solid
+            CHECK(tipDrop > 0.10 && tipDrop < 0.30 && ref.speed() < 0.05);   // it folds down under gravity and settles (a soft strand of 0.3 m)
         }
 
         {   // the reference solver itself: one link on a spring rings at sqrt(K / I) and loses energy at the damping it was given
@@ -4651,6 +4655,214 @@ void unitTests() {
                 if (g_verbose) std::printf("  reference pendulum: period %.3f s measured, %.3f s from sqrt(K / I)\n", measured, period);
                 CHECK(std::fabs(measured - period) < 0.06 * period);
             }
+        }
+    });
+
+    test("physics: garment cloth joints are free and the exported chain hangs under MMD world gravity", [] {
+        using namespace assemble;
+        Scene s;
+        s.bones.push_back({"anchor", -1, {0, 1.4f, 0}, "rig"});
+        for (int i = 0; i < 4; ++i) {
+            SceneBone b;
+            b.name = "g" + std::to_string(i);
+            b.parent = i == 0 ? 0 : i;
+            b.pos = {0.18f * float(i), 1.4f, 0};
+            b.source = "item";
+            s.bones.push_back(b);
+        }
+        ScenePart p; p.id = "outfit0.gloves"; p.group = "Outfit"; s.parts.push_back(p);
+        SceneChain ch; ch.name = "sleeve"; ch.part = "outfit0.gloves"; ch.bones = {1, 2, 3, 4};
+        ch.damping = 0.15f; ch.elasticity = 0.1f; ch.stiffness = 0.6f; ch.inert = 0.8f; ch.gravity = {0, 0, 0};
+        s.chains.push_back(ch);
+        const float scale = 12.5f;
+        pmx::Model m;
+        for (const auto& b : s.bones) { pmx::Bone pb; pb.name = b.name; pb.parent = b.parent; pb.position = b.pos * scale; m.bones.push_back(pb); }
+        exporter::AddPhysics(s, m, scale);
+        CHECK(m.rigidBodies.size() == 4 && m.joints.size() == 3);
+        CHECK(m.rigidBodies[0].mode == 0 && m.rigidBodies[1].mode == 1 && m.rigidBodies[2].mode == 1 && m.rigidBodies[3].mode == 1);
+        const float bend = GarmentClothBendRad(0.6f);
+        CHECK(bend > 2.65f && bend < 2.75f);   // 3.4 * 2 asin(1 - 0.6) capped at kGarmentClothMaxBend (154.7 deg): cloth folds far enough to hang from the arm
+        CHECK(GarmentClothBendRad(0.95f) < 0.5f);   // a stiff card still keeps a tight fold envelope
+        CHECK(GarmentClothBendRad(0.0f) >= kGarmentClothMaxBend - 1e-4f);
+        CHECK(std::fabs(GarmentClothSpringScale(0.6f) - kGarmentClothSpringScale) < 1e-6f);
+        CHECK(GarmentClothSpringScale(0.95f) > 3.0f * GarmentClothSpringScale(0.6f));
+        CHECK(GarmentClothDamping(0.15f) > 0.2f && GarmentClothDamping(0.15f) < 0.3f);   // firmer gravity-cloth decay
+        bool freeJoints = true, springs = true;
+        for (const auto& j : m.joints) {
+            freeJoints = freeJoints && j.rotUpper.x > 0.5f && j.rotUpper.z > 0.5f && j.rotLower.x < -0.5f;
+            springs = springs && std::isfinite(j.springRot.x) && j.springRot.x > 0.0f;
+            CHECK(std::fabs(j.rotUpper.x - bend) < 1e-4f);
+        }
+        CHECK(freeJoints && springs);
+        m.vertices.resize(1);
+        const pmxread::Model back = readPmx(pmx::WritePmx(m));
+        CHECK(pmxPhysicsFindings(back).empty());
+        springref::Chain ref(back, 9.8 * scale);
+        for (int f = 0; f < 900; ++f) ref.step();
+        const double tipDrop = (back.bodies[0].pos.y - ref.jointPoint(ref.pinCount() - 1).y) / scale;   // below the shoulder
+        if (g_verbose) std::printf("  cloth chain droop: tip %.3f m below the shoulder, speed %.4f\n", tipDrop, ref.speed());
+        CHECK(tipDrop > 0.25);       // a 0.54 m sleeve chain hangs down under world gravity instead of sticking out
+        CHECK(ref.speed() < 0.05);   // and settles without ringing
+    });
+
+    test("physics: exported cloth on a raised arm folds in a smooth arc and settles (no locked arch, no shiver)", [] {
+        using namespace assemble;
+        Scene s;
+        s.bones.push_back({"anchor", -1, {0, 1.4f, 0}, "rig"});
+        for (int i = 0; i < 4; ++i) {
+            SceneBone b;
+            b.name = "g" + std::to_string(i);
+            b.parent = i == 0 ? 0 : i;
+            b.pos = {0.18f * float(i), 1.4f, 0};
+            b.source = "item";
+            s.bones.push_back(b);
+        }
+        ScenePart p; p.id = "outfit0.gloves"; p.group = "Outfit"; s.parts.push_back(p);
+        SceneChain ch; ch.name = "sleeve"; ch.part = "outfit0.gloves"; ch.bones = {1, 2, 3, 4};
+        ch.damping = 0.15f; ch.elasticity = 0.1f; ch.stiffness = 0.6f; ch.inert = 0.8f;
+        s.chains.push_back(ch);
+        const float scale = 12.5f;
+        pmx::Model m;
+        for (const auto& b : s.bones) { pmx::Bone pb; pb.name = b.name; pb.parent = b.parent; pb.position = b.pos * scale; m.bones.push_back(pb); }
+        exporter::AddPhysics(s, m, scale);
+        m.vertices.resize(1);
+        const pmxread::Model back = readPmx(pmx::WritePmx(m));
+        CHECK(pmxPhysicsFindings(back).empty());
+        springref::Chain ref(back, 9.8 * scale);
+        const int anchorBody = back.joints.empty() ? -1 : back.joints[0].a;
+        CHECK(anchorBody >= 0);
+        // raise the arm carrying the sleeve root 60 degrees over 0.25 s, like lifting the arm in MikuMikuDance
+        const double raise = 60.0 * 3.14159265358979 / 180.0;
+        double maxSpeedTail = 0.0;
+        auto chainSpeed = [&]() {
+            double sp = 0.0;
+            for (size_t bi = 0; bi < back.bodies.size(); ++bi) {
+                const auto& b = ref.body(bi);
+                if (b.dynamic) sp = std::max(sp, std::sqrt(b.v.x * b.v.x + b.v.y * b.v.y) + std::fabs(b.w));
+            }
+            return sp;
+        };
+        const size_t lastBody = static_cast<size_t>(back.joints.back().b);
+        for (int f = 1; f <= 600; ++f) {
+            ref.rotateKinematic(static_cast<size_t>(anchorBody), raise * std::min(1.0, (f / 60.0) / 0.25));
+            ref.step();
+            if (f >= 480) maxSpeedTail = std::max(maxSpeedTail, chainSpeed());
+        }
+        const double tipY = ref.body(lastBody).c.y;
+        const float bend = GarmentClothBendRad(0.6f);
+        const double rootAngle = ref.relativeAngle(0), lastAngle = ref.relativeAngle(ref.pinCount() - 1);
+        if (g_verbose) std::printf("  raised PMX cloth: tip y %.2f (anchor %.2f), rel angles %.1f..%.1f deg, tail speed %.4f\n", tipY, back.bodies[0].pos.y, rootAngle * 57.3, lastAngle * 57.3, maxSpeedTail);
+        CHECK(tipY < back.bodies[0].pos.y - 0.20f * scale);   // hangs below the raised shoulder
+        CHECK(std::fabs(rootAngle) > std::fabs(lastAngle) + 0.15);   // the fold is spread along the sleeve: the root bends most
+        bool onStop = false;
+        for (size_t ji = 0; ji < ref.pinCount(); ++ji) onStop = onStop || std::fabs(ref.relativeAngle(ji)) > bend - 0.05;
+        CHECK(!onStop);        // hanging in the joint's free range, not welded against a stop (the rigid arch / shiver)
+        CHECK(maxSpeedTail < 0.02);   // settled: no ringing after the arm stops
+    });
+
+    test("physics sim: garment cloth droops under world gravity; hair and auto cloth keep their authored rest", [] {
+        using namespace assemble;
+        auto makeScene = [](const char* partId, const char* group, bool autoCloth) {
+            Scene s;
+            s.bones.push_back({"cf_j_arm00_L", -1, {0, 1.35f, 0}, "rig"});
+            for (int i = 0; i < 4; ++i) {
+                SceneBone b;
+                b.name = "g" + std::to_string(i);
+                b.parent = i == 0 ? 0 : i;
+                b.pos = {-0.17f * float(i), 1.35f, 0};
+                b.source = "item";
+                s.bones.push_back(b);
+            }
+            ScenePart p; p.id = partId; p.group = group; s.parts.push_back(p);
+            SceneChain ch; ch.name = "sleeve"; ch.part = partId; ch.bones = {1, 2, 3, 4};
+            ch.damping = 0.15f; ch.elasticity = 0.1f; ch.stiffness = 0.6f; ch.inert = 0.8f; ch.gravity = {0, 0, 0};
+            ch.autoCloth = autoCloth;
+            s.chains.push_back(ch);
+            return s;
+        };
+        auto tipOf = [](const Scene& s, const std::vector<Mat4>& skin) { return skin[4].point(s.bones[4].pos); };
+        {   // authored garment chain with zero component gravity: hangs down under world gravity from the horizontal rest
+            Scene s = makeScene("outfit0.gloves", "Outfit", false);
+            Pose pose;
+            std::vector<Mat4> pw = BoneWorlds(s, pose);
+            PhysicsSim sim; sim.Reset(s, pw, true, true, JiggleSettings{});
+            std::vector<Mat4> skin(s.bones.size());
+            bool moving = true;
+            for (int i = 0; i < 600 && moving; ++i) moving = sim.Step(s, pw, 1, skin);
+            const Vec3 tip = tipOf(s, skin);
+            CHECK(tip.y < 1.35f - 0.20f);   // dropped under gravity
+            CHECK(!moving);                 // and settled
+        }
+        {   // raised arm (60 degrees up): cloth droops from the shoulder as a smooth hanging curve, not a rigid arch, and settles
+            Scene s = makeScene("outfit0.gloves", "Outfit", false);
+            Pose pose; pose.edit(0).rot = {0, 0, -60.0f};
+            std::vector<Mat4> pw = BoneWorlds(s, pose);
+            const Vec3 restTip = pw[4].translation();
+            PhysicsSim sim; sim.Reset(s, pw, true, true, JiggleSettings{});
+            std::vector<Mat4> skin(s.bones.size());
+            int settledAt = -1; bool moving = true;
+            float lastX = tipOf(s, skin).x, worstBackstep = 0.0f;   // no teleport before first step
+            for (int i = 0; i < 600; ++i) {
+                moving = sim.Step(s, pw, 1, skin);
+                if (!moving && settledAt < 0) settledAt = i;
+                const Vec3 tip = tipOf(s, skin);
+                if (i > 75 && settledAt < 0) {
+                    // By frame 75 the chain has swung to vertical and creeps inward (toward the shoulder) only: a positive x
+                    // backstep is a pendulum rebound, the visible shake.
+                    worstBackstep = std::max(worstBackstep, lastX - tip.x);
+                }
+                lastX = tip.x;
+            }
+            const Vec3 tip = tipOf(s, skin);
+            const Vec3 firstLinkEnd = skin[2].point(s.bones[2].pos);
+            if (g_verbose) std::printf("  raised cloth: first link end y %.3f (shoulder 1.350), tip (%.3f %.3f), settled at %d, worst backstep %.4f\n",
+                                       firstLinkEnd.y, tip.x, tip.y, settledAt, worstBackstep);
+            CHECK(restTip.y > 1.35f + 0.30f);        // the arm really is raised
+            CHECK(tip.y < restTip.y - 0.25f);        // the sleeve drops well below its rigid raised pose
+            CHECK(tip.y < 1.35f - 0.35f);            // and hangs below the shoulder, nearly straight under it
+            CHECK(std::fabs(tip.x) < 0.22f);
+            CHECK(firstLinkEnd.y < 1.35f);           // the first link already droops from the shoulder (no rigid upper arch)
+            CHECK(worstBackstep < 0.002f);           // no pendulum rebound on the way in: it settles instead of shaking
+            CHECK(settledAt >= 0 && settledAt < 300);   // and comes to rest promptly
+        }
+        {   // hair chain: same geometry, stays at its authored pose (no world gravity on hair)
+            Scene s = makeScene("hair.back", "Hair", false);
+            Pose pose;
+            std::vector<Mat4> pw = BoneWorlds(s, pose);
+            PhysicsSim sim; sim.Reset(s, pw, true, true, JiggleSettings{});
+            std::vector<Mat4> skin(s.bones.size());
+            for (int i = 0; i < 120; ++i) sim.Step(s, pw, 1, skin);
+            const Vec3 tip = tipOf(s, skin);
+            CHECK(std::fabs(tip.y - 1.35f) < 1e-4f && std::fabs(tip.x + 0.51f) < 1e-4f);
+        }
+        {   // synthesized auto-cloth chain: stays inertia-only, so auto cloth at rest equals auto cloth off
+            Scene s = makeScene("outfit0.gloves", "Outfit", true);
+            Pose pose; pose.edit(0).rot = {0, 0, -60.0f};
+            std::vector<Mat4> pw = BoneWorlds(s, pose);
+            const Vec3 restTip = pw[4].translation();
+            PhysicsSim sim; sim.Reset(s, pw, true, true, JiggleSettings{});
+            std::vector<Mat4> skin(s.bones.size());
+            bool moved = false;
+            for (int i = 0; i < 120; ++i) moved = sim.Step(s, pw, 1, skin) || moved;
+            const Vec3 tip = tipOf(s, skin);
+            CHECK(!moved);
+            CHECK(std::fabs(tip.x - restTip.x) < 1e-4f && std::fabs(tip.y - restTip.y) < 1e-4f);
+        }
+        {   // a stiff garment card keeps its authored envelope: barely droops compared with the loose cloth
+            Scene loose = makeScene("outfit0.gloves", "Outfit", false);
+            Scene stiff = loose;
+            stiff.chains[0].stiffness = 0.95f;
+            auto run = [](Scene& s) {
+                Pose pose; std::vector<Mat4> pw = BoneWorlds(s, pose);
+                PhysicsSim sim; sim.Reset(s, pw, true, true, JiggleSettings{});
+                std::vector<Mat4> skin(s.bones.size());
+                for (int i = 0; i < 300; ++i) sim.Step(s, pw, 1, skin);
+                return 1.35f - skin[4].point(s.bones[4].pos).y;
+            };
+            const float droopLoose = run(loose), droopStiff = run(stiff);
+            if (g_verbose) std::printf("  cloth droop loose %.3f m, stiff %.3f m\n", droopLoose, droopStiff);
+            CHECK(droopLoose > 0.20f);
+            CHECK(droopStiff >= 0.0f && droopStiff < droopLoose * 0.6f);
         }
     });
 

@@ -1,8 +1,62 @@
 # Garment physics for the PMX export — authored drape, stability, and secondary motion
 
-**Status:** the garment physics described below was REMOVED from the export by the author's decision (Update 11). Outfit DynamicBone
-chains export no physics bodies or joints at all — the skirt is skinned to the authored bones exactly as the card authors it.
-This document is kept as the design log for the record.
+**Status:** the physics described below is the design log for the export's hair/jiggle/sway layers. Update 15 is the current
+authored-garment cloth behaviour (smooth world-gravity drape and settling for authored garment DynamicBone chains in the viewer
+preview and the PMX).
+
+## Update 15 — cloth curves from the shoulder and settles (no rigid upper arch, no shake)
+
+Follow-up to Update 14 on the same modded coat: the raised-arm sleeves drooped, but the upper part near the shoulder/arm stayed a
+stiff arch before the droop, and the physics visibly oscillated instead of settling. Two separate defects in the cloth step:
+
+- **Stiff top / kinked arch (`src/assemble/PhysicsSim.cpp`, `src/assemble/Scene.h`)** — the bend clamp was a chord test around
+  `restPos`, applied before the rod-length projection; restoring the link length then pushed the link back out of the clamp, so the
+  bend limit was not actually honoured (Kafka `joint40`: root bent 28°, next link 65° against a 47° limit). The bend was concentrated
+  into one kink, while the root cone itself was centred on the still-arm-rotated rest direction, so a ±47° cone could never let the
+  first links leave a raised arm. Cloth now uses a wider stiffness envelope `GarmentClothBendRad = min(2.7 rad, 3.4 * 2 asin(1 - s))`
+  (Kafka stiffness 0.6 -> 154.7° per link; a stiff 0.95 card still only gets 19.5°), the bend stop rotates the link direction (rod
+  length preserved) and is solved with the rod and colliders in repeated passes, and the bend spring scales with stiffness
+  (`GarmentClothSpringScale`, normalised at 0.6) so loose cloth folds freely while a stiff card keeps its authored shape.
+- **Shaking / never settling (`src/assemble/PhysicsSim.cpp`, `src/export/PmxPhysics.cpp`)** — every constraint projection moved
+  `pos` without adjusting `prev`/velocity, so the next step saw the correction as velocity: gravity re-pushed, the stop/collider/rod
+  pushed back, and the chain kept swinging and chattering around its rest instead of damping out. Cloth constraint passes now remove
+  the relative velocity into the rod (radial), the bend stop (outward component) and colliders (normal component, inelastic), like
+  the jiggle solver already did. Gravity-driven cloth also gets a firmer velocity decay (`GarmentClothDamping`, 1.6x the card's damper;
+  Kafka 0.15 -> 0.24) so it falls in one smooth arc without a pendulum rebound; the preview's rest threshold is 2.5e-5 m/step (1.5 mm/s)
+  so a micrometre-scale contact settle sleeps instead of ticking forever. The PMX uses the same shared functions: cloth joints get the
+  wide envelope (±154.7° X/Z, ±15.5° Y for Kafka), the stiffness-scaled spring rate (normalised so stiffness 0.6 keeps the card's
+  omega) and the firmer damping (already at Bullet's 0.9999 cap for Kafka), no frozen joint.
+  Hair, jiggle, synthesized auto-cloth chains and the static preview are untouched (auto cloth ON = OFF at rest bit-identical).
+
+Verified: viewer live preview on Kafka (raised-arm pose) now bends smoothly from the shoulder along the whole sleeve, hangs nearly
+straight under the shoulder, and reaches an identical frame within ~1.5 s with zero pixel difference after; default Kafka and Mosin
+live physics settle to identical frames with no clipping; offline PMX reference (`tests/SpringRef.h` kinematic rotation) makes a
+raised cloth chain fold in a spread arc and come to rest, and Kafka/Mosin PMX chains settle with 0 locked joints; static previews are
+bit-identical to before and auto cloth ON/OFF previews match; unit (21201 checks) + format (100 checks) suites pass.
+
+## Update 14 — authored garment cloth hangs under gravity again (sleeves droop like cloth)
+
+The user's report on a modded coat (raised arm, long dark sleeve sticking out rigidly): the authored DynamicBone chains were present and
+animated in the viewer, but did not hang. Root causes found in both paths:
+
+- **Viewer preview (`src/assemble/PhysicsSim.cpp`)** — Koikatsu garment components carry `m_Gravity = (0,0,0)`; the classic chain step
+  therefore had zero net force and the rest spring pulled every particle back to its arm-following rest pose. Each particle's envelope
+  was also relative to the bone's posed orientation, so a chain could not fold cumulatively like a rope. Authored garment chains are now
+  `cloth`: they get full world gravity (9.81 m/s² in the fixed 60 Hz step, same as MMD's world gravity), a softer shape spring
+  (`kGarmentClothSpringScale` — the component's elasticity is zero-gravity shape memory and otherwise cancels gravity), and
+  joint-relative rest (each link's rest direction turns with the simulated parent link, limit `GarmentClothBendRad(stiffness)`).
+  Hair chains and synthesized auto-cloth chains are unchanged (auto cloth at rest stays 1:1 with auto cloth off).
+- **Viewer `PhysicsTick` (`viewer/Pose.inc`)** — the first tick after switching physics on could be shorter than the 1/60 s fixed step,
+  step nothing, report "not moving" and stop the preview before it started. A kick now advances at least one fixed step.
+- **PMX export (`src/export/PmxPhysics.cpp`)** — garment joints were sized to hold a tiny droop and then dropped to a zero range by the
+  "gravity beats the spring" lock, so every sleeve/coat joint was exported locked (rigid) in MikuMikuDance. Authored cloth chains now
+  get the shared bend envelope `GarmentClothBendRad(stiffness)` (Kafka coat: ±47.2° instead of locked / 34.4°), no gravity-hold spring
+  boost, and are never locked; limb colliders a cloth body starts buried in are excluded from its collision mask (so MMD does not
+  eject a sleeve chain out of the arm it clothes). Hair, jiggle and auto-cloth chains keep their rules.
+
+Verified: Kafka viewer with the raised-arm pose (sleeve hangs down from the raised arm after physics is switched on; static rest
+preview bit-identical to before); Kafka PMX has 0 locked joints (was 26) and the cloth chains droop in the offline planar spring
+reference; Mosin coat still settles cleanly with its static preview bit-identical; unit + format suites pass.
 
 ## Update 13 — conservative sway for garments the game left rigid
 

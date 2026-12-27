@@ -226,6 +226,11 @@ void AddPhysics(const assemble::Scene& scene, pmx::Model& model, float scale, bo
         }
         const assemble::JiggleSettings& js = *activeJiggle;
         const bool hairChain = !jigBody && assemble::SceneChainIsHair(scene, ch);   // imported / base hair: the authored hairstyle is the resting shape
+        // An authored garment chain is real cloth on the MMD side too: MMD's world gravity always acts on dynamic bodies, and a
+        // garment component carries no gravity of its own (Koikatsu garments are authored zero-gravity). It gets the shared cloth
+        // bend envelope and real freedom to fold and hang. Synthesized auto-cloth chains stay inertia-only (auto cloth at rest is
+        // 1:1 with auto cloth off).
+        const bool clothChain = !jigBody && !hairChain && !ch.autoCloth;
         std::vector<int> bones = PhysicsChainBones(scene, ch);
         // A card can resolve two items onto the same part (the kimono item scans its DynamicBone components twice), which would export
         // two identical physics chains on the very same bones — double bodies occupying the same space, fighting the solver. Bone
@@ -342,6 +347,7 @@ void AddPhysics(const assemble::Scene& scene, pmx::Model& model, float scale, bo
             // so per frame that is (1 - d)^(1/60): the matching export value for the component's per-update retention (1 - c) is
             // d = 1 - (1 - c)^60 (what 1 - exp(-60*c) approximated - the earlier decay-to-seconds detour was not the same thing).
             float c = std::min(1.0f, std::max(0.0f, along(ch.boneDamping, ch.damping, l.bone)));
+            if (clothChain) c = assemble::GarmentClothDamping(c);
             // A jiggle body's damping comes from the same damper the preview uses: Bullet keeps v *= (1 - d)^dt a second, so the
             // continuous decay exp(-c / 2m) maps to d = 1 - exp(-c / 2m).
             float damp = jigBody ? assemble::JigglePmxDamping(js, l.mass)
@@ -402,16 +408,23 @@ void AddPhysics(const assemble::Scene& scene, pmx::Model& model, float scale, bo
         for (size_t k = 1; k < bones.size(); ++k) {
             const int b = bones[k];
             const Link& self = links[b];
+            const float stiffness = along(ch.boneStiffness, ch.stiffness, b);
+            const float elasticity = along(ch.boneElasticity, ch.elasticity, b);
             // The component pulls a particle back by `elasticity` of its offset each update: a spring of about 60 * sqrt(elasticity) rad/s.
-            const float omega = std::min(25.0f, 60.0f * std::sqrt(std::max(0.005f, std::min(1.0f, along(ch.boneElasticity, ch.elasticity, b)))));
+            // Cloth scales the spring with stiffness as the preview does (GarmentClothSpringScale), so a stiff card holds its shape
+            // under MMD's gravity while flexible cloth hangs; normalised so stiffness 0.6 keeps the card's own omega.
+            const float clothSpringFactor = clothChain ? assemble::GarmentClothSpringScale(stiffness) / assemble::kGarmentClothSpringScale : 1.0f;
+            const float omega = std::min(25.0f, 60.0f * std::sqrt(std::max(0.005f, std::min(1.0f, elasticity * clothSpringFactor))));
             // The component keeps a particle within 2 * (1 - stiffness) of a bone length of its rest place: that is a turn of 2 asin(1 - stiffness).
             // MikuMikuDance is kinder to a calm default than to the game's loosest settings: no link turns more than 35 degrees. A jiggle
-            // chain gets its own envelope from the settings instead (the bust ~34 degrees a link, the butt less).
-            const float stiffness = along(ch.boneStiffness, ch.stiffness, b);
+            // chain gets its own envelope from the settings instead (the bust ~34 degrees a link, the butt less). Garment cloth uses the
+            // shared GarmentClothBendRad envelope instead (see below).
+            // Cloth shares the preview's per-link bend envelope (GarmentClothBendRad): loose card cloth folds wide, a stiff card holds
+            // its shape. Hair is pinned to a small envelope regardless of the component's stiffness value: the hair components carry
+            // no gravity, so their stiffness says little about how the strand behaves against MikuMikuDance's world gravity.
+            const float clothBend = assemble::GarmentClothBendRad(stiffness);
             const float bend = jigBody ? std::max(0.01f, jigRange[0])
-                                       : std::min(0.6f, std::max(0.05f, 2.0f * std::asin(clamp01(1.0f - stiffness))));
-            // Hair is pinned to a small envelope regardless of the component's stiffness value: the hair components carry no gravity,
-            // so their stiffness says little about how the strand behaves against MikuMikuDance's world gravity.
+                                       : (clothChain ? clothBend : std::min(0.6f, std::max(0.05f, 2.0f * std::asin(clamp01(1.0f - stiffness)))));
             const float hairBend = hairChain ? std::min(bend, kHairMaxSwing) : bend;
             // How far a strand may droop when it stands out sideways: a loose chain gives way, a stiff one hardly (never more than half the limit).
             const float baseDroop = std::min(0.5f * bend, 0.25f - 0.15f * clamp01(stiffness * 2.0f));
@@ -444,7 +457,10 @@ void AddPhysics(const assemble::Scene& scene, pmx::Model& model, float scale, bo
             // The spring carries everything below it, but it acts on this one body: a spring stiff enough to hold a long chain makes a light
             // link ring at hundreds of radians a second, which MMD's solver turns into a permanent shiver. The body's own swing rate is capped.
             const float capK = own * kMaxBodySwing * kMaxBodySwing;
-            float stiffnessK = std::min(std::max(inertia * omega * omega, lever * gravity / droop), capK);
+            // Cloth keeps the card's own swing rate (elasticity) without the gravity-hold boost: the hold spring would pin the fabric
+            // to its authored arm pose and cancel the droop. The cap keeps the 120 Hz solver stable.
+            float stiffnessK = clothChain ? std::min(inertia * omega * omega, capK)
+                                          : std::min(std::max(inertia * omega * omega, lever * gravity / droop), capK);
             if (hairChain) {
                 // MikuMikuDance applies its own world gravity; the game's hair components carry none, so the elastic mapping bottoms
                 // out and the spring cannot hold the strand. Size it from gravity torque instead: the torque of every link hanging
@@ -478,10 +494,11 @@ void AddPhysics(const assemble::Scene& scene, pmx::Model& model, float scale, bo
                 coordChain.holdSpring.push_back(jigSpring);
                 coordChain.envelope.push_back(Vec3{jigRange[0], jigRange[1], jigRange[2]});
             } else {
-                // A link that gravity pushes further than its spring can hold inside the limits would rest on the stop, and a body resting on a
-                // joint limit shivers in MMD: such a joint is locked (a zero range) instead.
+                // Cloth is free to fold and hang under MMD's world gravity inside the shared per-link envelope; locking a joint
+                // because gravity beats its spring made every sleeve and coat panel rigid in MikuMikuDance. The other strands keep
+                // the lock rule: a body gravity pushes past its spring would rest on the stop and shiver.
                 const bool holds = sideways * gravity / std::max(1e-6f, stiffnessK) < 0.6f * bend;
-                const float range = hairChain ? hairBend : (holds ? bend : 0.0f);
+                const float range = clothChain ? bend : (hairChain ? hairBend : (holds ? bend : 0.0f));
                 j.rotLower = {-range, -0.1f * range, -range};
                 j.rotUpper = {range, 0.1f * range, range};
                 j.springRot = {stiffnessK, stiffnessK, stiffnessK};
@@ -660,7 +677,15 @@ void AddPhysics(const assemble::Scene& scene, pmx::Model& model, float scale, bo
             for (size_t bi = 0; bi < chainBody.size(); ++bi) {
                 if (chainJiggle[bi]) model.rigidBodies[static_cast<size_t>(chainBody[bi])].mask = static_cast<uint16_t>(1u << kLimbGroup);
                 else if (chainHair[bi]) continue;   // hair's group-14 mask is already set above
-                else model.rigidBodies[static_cast<size_t>(chainBody[bi])].mask |= static_cast<uint16_t>(1u << kLimbGroup);
+                else {
+                    // A chain body that starts buried in a limb capsule (a sleeve chain runs along the arm it clothes) must not meet
+                    // it: MMD would eject the body out of the arm on the first step, so the cloth could never hang from its arm.
+                    bool buriedLimb = false;
+                    if (bi < chainCore.size())
+                        for (const Core& lc : limbCore)
+                            if (SegmentDistance(lc.a, lc.b, chainCore[bi].a, chainCore[bi].b) < lc.r + chainCore[bi].r - burialAllow) { buriedLimb = true; break; }
+                    if (!buriedLimb) model.rigidBodies[static_cast<size_t>(chainBody[bi])].mask |= static_cast<uint16_t>(1u << kLimbGroup);
+                }
             }
         }
     }

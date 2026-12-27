@@ -24,6 +24,7 @@ constexpr float kCoordTaper = 0.75f;         // per extra link depth from the ro
 
 Vec3 sub(Vec3 a, Vec3 b) { return {a.x - b.x, a.y - b.y, a.z - b.z}; }
 float dot(Vec3 a, Vec3 b) { return a.x * b.x + a.y * b.y + a.z * b.z; }
+Vec3 cross(Vec3 a, Vec3 b) { return {a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x}; }
 float length(Vec3 v) { return std::sqrt(dot(v, v)); }
 
 Mat4 rotationPart(const Mat4& m) {
@@ -131,6 +132,9 @@ void PhysicsSim::Reset(const Scene& scene, const std::vector<Mat4>& poseWorld, b
         Chain chain;
         chain.scene = ci;
         chain.hair = SceneChainIsHair(scene, sc);
+        // An authored garment chain is real cloth: it hangs under world gravity with joint-relative rest (see StepGeneric). Hair keeps
+        // its authored pose; synthesized auto-cloth chains stay inertia-only so auto cloth at rest equals auto cloth off (1:1).
+        chain.cloth = !chain.hair && !sc.autoCloth;
         chain.envelopeScale = 1.0f;
         std::map<int, int> byBone;
         for (size_t k = 0; k < sc.bones.size(); ++k) {
@@ -140,6 +144,7 @@ void PhysicsSim::Reset(const Scene& scene, const std::vector<Mat4>& poseWorld, b
             p.bone = b;
             p.world = poseWorld[static_cast<size_t>(b)];
             p.pos = p.prev = p.world.translation();
+            p.delta = Mat4{};
             if (k > 0) {
                 const int parentBone = scene.bones[static_cast<size_t>(b)].parent;
                 auto it = byBone.find(parentBone);
@@ -326,43 +331,135 @@ void PhysicsSim::CollectColliders(const Scene& scene, const std::vector<Mat4>& p
 }
 
 bool PhysicsSim::StepGeneric(const Scene& scene, const std::vector<Mat4>& poseWorld, float& moved) {
+    // World gravity in the chain update's per-1/60-s displacement units (the same units sc.gravity and sc.force use): 9.81 m/s^2
+    // times the fixed step squared. Cloth hangs under it like MikuMikuDance's world gravity on the exported dynamic bodies.
+    constexpr float kFixedStep = 1.0f / 60.0f;
+    const Vec3 clothGravity{0.0f, -kGravity * kFixedStep * kFixedStep, 0.0f};
     for (Chain& chain : chains_) {
         const SceneChain& sc = scene.chains[chain.scene];
         Particle& anchor = particles_[static_cast<size_t>(chain.particles[0])];
         const Mat4 anchorWorld = poseWorld[static_cast<size_t>(anchor.bone)];
         const Vec3 anchorPos = anchorWorld.translation();
         anchor.world = anchorWorld;
+        anchor.delta = Mat4{};
         const Vec3 objectMove = sub(anchorPos, chain.anchorPrev);
         chain.anchorPrev = anchorPos;
-        // gravity as the component has it: what the rest pose already hangs under is left out, the rest of it acts.
-        // (The garment hang bake sets fallFully_: MikuMikuDance's world gravity applies in full at load, so the whole thing acts.)
-        Vec3 force = sc.gravity;
-        const float gl = fallFully_ ? 0.0f : length(sc.gravity);
-        if (gl > 1e-12f) {
-            const Vec3 fdir = sc.gravity * (1.0f / gl);
-            const Vec3 rf = rotationPart(anchorWorld).dir(sc.gravity);
-            force = sub(force, fdir * std::max(dot(rf, fdir), 0.0f));
+        Vec3 force;
+        if (chain.cloth) {
+            // Koikatsu garment components carry no gravity (m_Gravity is 0: the authored rest shape is their whole shape memory),
+            // while the exported PMX bodies always meet MikuMikuDance's world gravity. Real cloth must therefore fall under world
+            // gravity here too - full strength, in world space, exactly as MMD applies it.
+            force = clothGravity;
+        } else {
+            // gravity as the component has it: what the rest pose already hangs under is left out, the rest of it acts.
+            // (The garment hang bake sets fallFully_: MikuMikuDance's world gravity applies in full at load, so the whole thing acts.)
+            force = sc.gravity;
+            const float gl = fallFully_ ? 0.0f : length(sc.gravity);
+            if (gl > 1e-12f) {
+                const Vec3 fdir = sc.gravity * (1.0f / gl);
+                const Vec3 rf = rotationPart(anchorWorld).dir(sc.gravity);
+                force = sub(force, fdir * std::max(dot(rf, fdir), 0.0f));
+            }
+            force = force + sc.force;
         }
-        force = force + sc.force;
         // step 1: inertia, damping, force
         for (size_t k = 0; k < chain.particles.size(); ++k) {
             Particle& p = particles_[static_cast<size_t>(chain.particles[k])];
             if (k == 0) { p.prev = p.pos; p.pos = anchorPos; continue; }
             const Vec3 v = sub(p.pos, p.prev);
             const Vec3 rmove = objectMove * sc.inert;
+            const float damp = chain.cloth ? GarmentClothDamping(sc.damping) : sc.damping;
             p.prev = p.pos + rmove;
-            p.pos = p.pos + v * (1.0f - std::min(1.0f, std::max(0.0f, sc.damping))) + force + rmove;
+            p.pos = p.pos + v * (1.0f - std::min(1.0f, std::max(0.0f, damp))) + force + rmove;
         }
         // step 2: spring back to the rest place under the parent, keep the length, collide
         for (size_t k = 1; k < chain.particles.size(); ++k) {
             Particle& p = particles_[static_cast<size_t>(chain.particles[k])];
             const Particle& par = particles_[static_cast<size_t>(p.parent)];
-            const Vec3 restPos = par.pos + rotationPart(poseWorld[static_cast<size_t>(par.bone)]).dir(p.restLocal);
+            // The rigid, arm-following rest direction of this link (the pose rotates the rest offset with the parent bone).
+            const Vec3 restDirArm = rotationPart(poseWorld[static_cast<size_t>(par.bone)]).dir(p.restLocal);
+            // Cloth rest is joint-relative: the rest of the chain follows the parent link's simulated rotation (par.delta), so the
+            // links fold like a rope and a raised arm lets the sleeve hang down. Other chains keep the component's per-link rest.
+            const Vec3 restVec = chain.cloth ? par.delta.dir(restDirArm) : restDirArm;
+            const Vec3 restPos = par.pos + restVec;
             Vec3 d = sub(restPos, p.pos);
+            if (chain.cloth) {
+                // Cloth: weak bending spring, then a few projection passes. Each projection removes the relative velocity into the
+                // constraint (rod, bend stop, collider) - a position-only projection leaves that correction as velocity next step
+                // and pumps the chain forever, which is the visible shake. The bend stop rotates the link direction (length kept)
+                // instead of clamping its chord before the rod length is restored.
+                p.pos = p.pos + d * (sc.elasticity * GarmentClothSpringScale(sc.stiffness));
+                const float bend = GarmentClothBendRad(sc.stiffness);
+                const float bendCos = std::cos(bend);
+                for (int pass = 0; pass < 8; ++pass) {
+                    // Rod length (bilateral): exact length and no radial relative velocity.
+                    Vec3 u = sub(p.pos, par.pos);
+                    float ul = length(u);
+                    if (ul > 1e-9f) {
+                        const Vec3 uhat = u * (1.0f / ul);
+                        p.pos = par.pos + uhat * p.restLen;
+                        const Vec3 vrel = sub(sub(p.pos, p.prev), sub(par.pos, par.prev));
+                        p.prev = p.prev + uhat * dot(vrel, uhat);
+                    }
+                    // Bend stop around the joint-relative rest direction: angular deviation <= bend (rotation about u x rest).
+                    u = sub(p.pos, par.pos);
+                    ul = length(u);
+                    const float rl = length(restVec);
+                    if (ul > 1e-9f && rl > 1e-9f) {
+                        const Vec3 uhat = u * (1.0f / ul);
+                        const Vec3 rhat = restVec * (1.0f / rl);
+                        const float cosA = std::max(-1.0f, std::min(1.0f, dot(uhat, rhat)));
+                        if (cosA < bendCos) {
+                            Vec3 toward = sub(rhat, uhat * cosA);   // tangent direction that decreases the bend angle
+                            const float tl = length(toward);
+                            if (tl > 1e-9f) {
+                                toward = toward * (1.0f / tl);
+                                const Vec3 eOut = toward * -1.0f;    // moving along eOut opens the bend past the stop
+                                const float cOut = dot(sub(sub(p.pos, p.prev), sub(par.pos, par.prev)), eOut);
+                                const float delta = std::acos(cosA) - bend;
+                                const float cd = std::cos(delta), sd = std::sin(delta);
+                                Vec3 axis = cross(uhat, rhat);
+                                const float al = length(axis);
+                                if (al > 1e-9f) axis = axis * (1.0f / al);
+                                else axis = normalize(cross(uhat, std::fabs(uhat.x) < 0.9f ? Vec3{1, 0, 0} : Vec3{0, 1, 0}));   // exact opposite fallback
+                                // axis x uhat is the in-plane tangent toward rhat; rotating uhat by +delta about axis moves it there
+                                const Vec3 newHat = uhat * cd + cross(axis, uhat) * sd + axis * (dot(axis, uhat) * (1.0f - cd));
+                                p.pos = par.pos + newHat * ul;
+                                // Stop response: any outward relative velocity is killed (target is never positive); an inward
+                                // velocity leaving the stop is kept.
+                                const float target = std::min(cOut, 0.0f);
+                                const float cNow = dot(sub(sub(p.pos, p.prev), sub(par.pos, par.prev)), eOut);
+                                p.prev = p.prev + eOut * (cNow - target);
+                            }
+                        }
+                    }
+                    // Colliders: inelastic push-out (no velocity comes back from the surface).
+                    for (size_t ci = 0; ci < colliders_.size(); ++ci) {
+                        if (ci < chain.skipColliders.size() && chain.skipColliders[ci]) continue;
+                        const WorldCollider& c = colliders_[ci];
+                        const Vec3 before = p.pos;
+                        collide(p.pos, sc.radius, c.a, c.b, c.radius);
+                        const Vec3 pushed = sub(p.pos, before);
+                        const float pl = length(pushed);
+                        if (pl > 1e-9f) {
+                            const Vec3 n = pushed * (1.0f / pl);
+                            p.prev = p.prev + n * dot(sub(p.pos, p.prev), n);
+                        }
+                    }
+                }
+                moved = std::max(moved, length(sub(p.pos, p.prev)));
+                // This link's turn from its rigid arm-following rest direction to where it actually hangs; the next link's rest
+                // direction is turned by it as well (a joint between consecutive links, like the PMX chain).
+                const Vec3 link = sub(p.pos, par.pos);
+                if (length(link) > 1e-9f) p.delta = RotationBetween(restDirArm, link);
+                continue;
+            }
             p.pos = p.pos + d * sc.elasticity;
             if (sc.stiffness > 0.0f) {
                 d = sub(restPos, p.pos);
                 const float len = length(d);
+                // Cloth uses the same per-link bend angle as the exported PMX joint (GarmentClothBendRad); the component's own
+                // chord formula is its equivalent for the other chains.
                 const float maxLen = p.restLen * (1.0f - sc.stiffness) * 2.0f * chain.envelopeScale;
                 if (len > maxLen && len > 1e-9f) p.pos = p.pos + d * ((len - maxLen) / len);
             }
@@ -629,7 +726,10 @@ bool PhysicsSim::AdvanceInternal(const Scene& scene, const std::vector<Mat4>& po
     const float alpha = static_cast<float>(jiggleAccum_ / jiggleStep);
     WriteOutput(scene, poseWorld, skin, interpolate, alpha);
     if (stepped) speed_ = moved;
-    return speed_ > 1e-5f;
+    // A cloth chain resting on a collider (or a joint stop) keeps a micrometre-scale projection chatter alive; sleep once the
+    // largest per-step motion is below this (1.5 mm/s), so the preview settles instead of ticking forever on contact.
+    constexpr float kRestSpeed = 2.5e-5f;
+    return speed_ > kRestSpeed;
 }
 
 bool PhysicsSim::Step(const Scene& scene, const std::vector<Mat4>& poseWorld, int steps, std::vector<Mat4>& skin) {
