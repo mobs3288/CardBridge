@@ -3333,6 +3333,9 @@ Scene Assemble(const card::Card& card, resolve::Resolver& resolver, const Assemb
                                  role == BodyRendererRole::Skip ? what : "extracted");
                 }
             }
+            b.meCoordinate = outfit;
+            b.meType = card::MaterialEdits::Character;   // MaterialEditor Character edits on the body's cf_m_body (MainTex / DetailMask / props)
+            b.meSlot = 0;
             for (const auto& r : bodyRenderers) {
                 if (!r.enabled) continue;
                 if (ClassifyBodyRenderer(r.name, cardSex) != BodyRendererRole::Skin) continue;
@@ -3455,6 +3458,7 @@ Scene Assemble(const card::Card& card, resolve::Resolver& resolver, const Assemb
                     }
                 }
             }
+            b.meType = -1;
             if (scene.createJobs.empty())   // the body's create material did not run
                 scene.warn("body", "body skin texture is built at runtime by the game from the card's skin settings; "
                                    "the card's base skin colour is used instead");

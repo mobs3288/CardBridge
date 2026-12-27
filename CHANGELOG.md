@@ -2,6 +2,12 @@
 
 All notable changes to CardBridge are documented here, following [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). CardBridge did not keep a changelog before 0.3.0; entries for earlier releases were reconstructed from the git history and the release notes that shipped with those releases, and are not expanded beyond what those show.
 
+## [0.18.22] - 2026-12-27
+
+### Fixed
+
+- **MaterialEditor overrides on the body material (`cf_m_body`) are applied.** Cards edited in MaterialEditor can replace the body's skin sheet, its `DetailMask` and shading properties - the Kafka ZZZ card paints a rosy body sheet to match its painted face. The body renderer was assembled without the Character edit target, so the head's face edits applied while the body fell back to the default create-job skin; the pale-face tone matcher then matched the face to that wrong default body, leaving a pale yellow face over a pinker body. The body now resolves MaterialEditor Character edits like the head. Integration test added.
+
 ## [0.18.21] - 2026-12-20
 
 ### Fixed
