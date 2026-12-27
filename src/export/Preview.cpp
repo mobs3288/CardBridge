@@ -441,6 +441,9 @@ struct ViewState {
 
 namespace {
 
+// Builds one scene texture's mip chain on first use (also used by the export bake and create jobs).
+void BuildTexMips(const assemble::Scene& scene, ViewState& st, int ti);
+
 const ShaderRuntime* GetShader(const assemble::Scene& scene, ViewState& st, int index) {
     if (index < 0 || static_cast<size_t>(index) >= scene.shaders.size()) return nullptr;
     if (st.shaders.size() != scene.shaders.size()) st.shaders.resize(scene.shaders.size());
@@ -898,6 +901,13 @@ void RenderView(const assemble::Scene& scene, const ViewCamera& cam, int W, int 
                     FillConstants(sr->programs[sr->pi], linear ? linearMat : mat, L, camPos, psCb, &scene.globalProps);
                     mt.scene = &scene; mt.st = &st; mt.prog = &sr->programs[sr->pi]; mt.mat = &mat;
                     mt.decodeSrgb = linear;
+                    // The shader samples every texture its material binds, not just _MainTex (the eye-look
+                    // shader's _overtex1/_overtex2 highlight masks, detail masks, colour masks, ramps...).
+                    // MatTextures returns white for a texture whose mip chain is not built yet; build the
+                    // shader's whole binding set before sampling or secondary maps read as opaque white and
+                    // wash the surface out (the toon_eye highlight masks painted the whole iris white).
+                    for (const auto& tb : mat.texProps) BuildTexMips(scene, st, tb.texture);
+                    for (const auto& tb : scene.globalTextures) BuildTexMips(scene, st, tb.texture);
                 }
             }
             // The normal map for the simple path (the game's shader is not in the bundle or did not run): resolved once
@@ -1184,7 +1194,7 @@ assemble::SceneMesh FlattenToUv(const assemble::SceneMesh& m) {
 }
 
 void BuildTexMips(const assemble::Scene& scene, ViewState& st, int ti) {
-    if (ti < 0 || st.built[static_cast<size_t>(ti)]) return;
+    if (ti < 0 || static_cast<size_t>(ti) >= scene.textures.size() || static_cast<size_t>(ti) >= st.built.size() || st.built[static_cast<size_t>(ti)]) return;
     st.mips[static_cast<size_t>(ti)] = BuildMips(scene.textures[static_cast<size_t>(ti)]);
     st.built[static_cast<size_t>(ti)] = true;
 }

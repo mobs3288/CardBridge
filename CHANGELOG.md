@@ -2,6 +2,12 @@
 
 All notable changes to CardBridge are documented here, following [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). CardBridge did not keep a changelog before 0.3.0; entries for earlier releases were reconstructed from the git history and the release notes that shipped with those releases, and are not expanded beyond what those show.
 
+## [0.18.24] - 2026-12-27
+
+### Fixed
+
+- **The software Lit view (and the export's shaded preview) no longer paints game-shader surfaces white where the shader samples a secondary texture.** `RenderView` only built mip chains for a material's main texture and normal map; any other texture the game shader bound (`_overtex1`/`_overtex2` on the eye-look `toon_eye` shader, detail masks, colour masks, ramps) sampled as opaque white from the unbuilt-texture fallback. On cards whose iris is a KoiSkinOverlayX paint over a blank pupil row, the highlight maps then washed the whole iris pale, leaving blank eyeballs in the software view and the exported `*_shaded.png`. All of the material's shader texture bindings (and the scene's global textures) now have their mips built before the shaded pass, so the secondary maps sample their own pixels like the GPU path. Regression test added.
+
 ## [0.18.23] - 2026-12-27
 
 ### Changed

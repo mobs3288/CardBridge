@@ -12934,6 +12934,83 @@ void integrationTests() {
             std::printf("  read back: %zu rigid bodies (%zu kinematic, %zu moving), %zu joints, %zu morphs, %zu display frames\n", back.bodies.size(), kinematic, moving, back.joints.size(), back.morphs.size(), back.frames.size());
         }
     });
+    test("software Lit view: a game shader's secondary textures sample their own pixels (toon_eye highlight maps must not wash the iris white)", [&] {
+        // The eye-look shader samples _MainTex plus two highlight maps (_overtex1/_overtex2). When the ViewState had
+        // no mip chain for a secondary binding, MatTextures returned opaque white for it, so the highlight overlays
+        // painted the whole iris pale and the software Lit view (and the exported _shaded picture) lost the blue iris.
+        card::Card c = card::LoadCard(cardPath);
+        std::vector<std::string> issues;
+        resolve::ModIndex mi = resolve::ModIndex::Build(mods, env("CARDBRIDGE_TEST_MODCACHE"), &issues);
+        resolve::ListTable lists;
+        lists.loadBaseGame(library::AbdataRoot(lib), &issues);
+        resolve::Resolver resolver(mi, lists, library::AbdataRoot(lib));
+        assemble::AssembleOptions ao;
+        ao.outfit = 0;
+        assemble::Scene real = assemble::Assemble(c, resolver, ao);
+        int srcMat = -1;
+        for (size_t i = 0; i < real.materials.size(); ++i) {
+            const auto& m = real.materials[i];
+            if (m.shader.find("toon_eye") == std::string::npos || m.shaderIndex < 0) continue;
+            bool main = false, h1 = false, h2 = false;
+            for (const auto& tb : m.texProps) {
+                if (tb.name == "_MainTex") main = true;
+                if (tb.name == "_overtex1") h1 = true;
+                if (tb.name == "_overtex2") h2 = true;
+            }
+            if (main && h1 && h2) { srcMat = static_cast<int>(i); break; }
+        }
+        if (srcMat < 0) { ++g_skipped; std::printf("[ SKIP ] card has no toon_eye material with highlight bindings\n"); return; }
+        const assemble::SceneMaterial base = real.materials[static_cast<size_t>(srcMat)];
+        const assemble::SceneShader shader = real.shaders[static_cast<size_t>(base.shaderIndex)];
+        auto renderEye = [&](uint8_t hr, uint8_t hg, uint8_t hb, uint8_t ha) {
+            assemble::Scene s;
+            s.shaders.push_back(shader);
+            auto addTex = [&](const char* nm, uint8_t r, uint8_t g, uint8_t b, uint8_t a) {
+                assemble::SceneTexture t;
+                t.name = nm; t.width = t.height = 4;
+                for (int i = 0; i < 16; ++i) { t.rgba.push_back(r); t.rgba.push_back(g); t.rgba.push_back(b); t.rgba.push_back(a); }
+                s.textures.push_back(std::move(t));
+                return static_cast<int>(s.textures.size()) - 1;
+            };
+            const int mainT = addTex("main", 32, 48, 180, 255);
+            const int hiT = addTex("highlight", hr, hg, hb, ha);
+            assemble::SceneMaterial m = base;
+            m.shaderIndex = 0;
+            m.texture = mainT;
+            m.bakedLit = false;
+            m.texProps.clear();
+            m.texProps.push_back({"_MainTex", mainT, Vec4{1, 1, 0, 0}});
+            m.texProps.push_back({"_overtex1", hiT, Vec4{1, 1, 0, 0}});
+            m.texProps.push_back({"_overtex2", hiT, Vec4{1, 1, 0, 0}});
+            s.materials.push_back(m);
+            assemble::SceneMesh mesh;
+            for (int k = 0; k < 4; ++k) {
+                assemble::SceneVertex v;
+                v.pos = {(k == 0 || k == 3) ? -0.5f : 0.5f, k < 2 ? -0.5f : 0.5f, 0.0f};
+                v.normal = {0, 0, 1};
+                v.uv = {0.5f, 0.5f}; v.uv1 = v.uv; v.uv2 = v.uv; v.uv3 = v.uv;
+                mesh.vertices.push_back(v);
+            }
+            assemble::SceneSubmesh sub;
+            sub.material = 0; sub.indices = {0, 1, 2, 0, 2, 3};
+            mesh.submeshes.push_back(sub);
+            s.meshes.push_back(mesh);
+            assemble::ScenePart part;
+            part.id = "head"; part.group = "Head"; part.includeInExport = true; part.visibleInPreview = true; part.meshes = {0};
+            s.parts.push_back(part);
+            exporter::ViewOptions vo;
+            vo.shaded = true;
+            auto st = exporter::NewViewState();
+            std::vector<uint32_t> px;
+            exporter::RenderView(s, exporter::ViewCamera{}, 64, 64, vo, *st, px);
+            const uint32_t p = px.empty() ? 0u : px[32 * 64 + 32];
+            return std::array<int, 3>{static_cast<int>((p >> 16) & 255), static_cast<int>((p >> 8) & 255), static_cast<int>(p & 255)};
+        };
+        const auto clear = renderEye(0, 0, 0, 0);          // transparent highlight maps: the blue iris shows
+        const auto white = renderEye(255, 255, 255, 255); // opaque white highlight maps: the iris is washed pale
+        CHECK(clear[2] > clear[0]);                         // blue, not white
+        CHECK(white[0] > clear[0] + 20);                    // the white highlight really changes the result (so the test is live)
+    });
 }
 
 void customHairTests() {
