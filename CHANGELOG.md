@@ -2,6 +2,12 @@
 
 All notable changes to CardBridge are documented here, following [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). CardBridge did not keep a changelog before 0.3.0; entries for earlier releases were reconstructed from the git history and the release notes that shipped with those releases, and are not expanded beyond what those show.
 
+## [0.18.23] - 2026-12-27
+
+### Changed
+
+- **Reverted the 0.18.22 body MaterialEditor override fix.** Applying the card's embedded `cf_m_body` skin sheet + DetailMask produced blotchy white/pink patches across the body in the viewer and export (worse than the original pale-face mismatch). `cf_m_body` MaterialEditor Character edits are ignored again until the body shader bake handles them correctly. The Kafka ZZZ face/body tone mismatch returns to the 0.18.22-and-earlier behaviour.
+
 ## [0.18.22] - 2026-12-27
 
 ### Fixed

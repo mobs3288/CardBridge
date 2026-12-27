@@ -12243,38 +12243,6 @@ void integrationTests() {
         CHECK(again.verticesMoved == 0);
         CHECK(again.maxMove == 0.0f);
     });
-    test("MaterialEditor: a card's body material overrides reach cf_m_body", [&] {
-        const int outfit = 0;
-        card::Card c = card::LoadCard(cardPath);
-        CHECK(c.supported);
-        const card::MaterialEdits me = card::LoadMaterialEdits(c.extended, outfit);
-        int bodyTexId = -1;
-        for (const auto& m : me.mainTex)
-            if (m.coordinate == outfit && m.objectType == card::MaterialEdits::Character && m.slot == 0 &&
-                m.material == "cf_m_body" && m.property == "MainTex")
-                bodyTexId = m.texId;
-        if (bodyTexId < 0) { ++g_skipped; std::printf("[ SKIP ] card has no cf_m_body MaterialEditor MainTex override\n"); return; }
-        card::MaterialEdits::Image img;
-        CHECK(me.decode(bodyTexId, img) && img.width > 0);   // the embedded body sheet is readable
-        std::vector<std::string> issues;
-        resolve::ModIndex mi = resolve::ModIndex::Build(mods, env("CARDBRIDGE_TEST_MODCACHE"), &issues);
-        resolve::ListTable lists;
-        lists.loadBaseGame(library::AbdataRoot(lib), &issues);
-        resolve::Resolver resolver(mi, lists, library::AbdataRoot(lib));
-        assemble::AssembleOptions ao;
-        ao.outfit = outfit;
-        assemble::Scene scene = assemble::Assemble(c, resolver, ao);
-        bool bodyUsesOverride = false;
-        for (const auto& m : scene.materials) {
-            if (m.name != "cf_m_body") continue;
-            int ti = m.texture;
-            for (const auto& tb : m.texProps) if (tb.name == "_MainTex") ti = tb.texture;
-            if (ti >= 0 && static_cast<size_t>(ti) < scene.textures.size() &&
-                scene.textures[static_cast<size_t>(ti)].name == "card_tex_" + std::to_string(bodyTexId))
-                bodyUsesOverride = true;
-        }
-        CHECK(bodyUsesOverride);   // not the create-job default skin: the body edit belongs to the Character object type like the head's face edit
-    });
     test("layer import: the layered garment follows the same rig bones as the base outfit", [&] {
         const std::string srcEnvStr = env("CARDBRIDGE_TEST_LAYER_SRC");
         if (srcEnvStr.empty()) { ++g_skipped; std::printf("[ SKIP ] no CARDBRIDGE_TEST_LAYER_SRC\n"); return; }
