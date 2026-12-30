@@ -2178,23 +2178,6 @@ struct Builder {
     }
 };
 
-// True when the path ("/a/b/") runs through a clothes-state node other than the worn one: n_top_b, n_bot_c, n_panst_b ...
-// Only the slot's OWN state family counts. A mod can wear a top-shaped prefab in the gloves slot, where its
-// n_top_b1 node is part of the worn outfit (the game never hides a gloves prefab by clothing state) - the
-// family is matched against the slot id so such a piece is kept instead of being skipped as "pulled off".
-bool hiddenClothesState(const std::string& path, const std::string& partId) {
-    const char* kind = nullptr;
-    if (partId.find(".top") != std::string::npos) kind = "/n_top_";
-    else if (partId.find(".bottom") != std::string::npos) kind = "/n_bot_";
-    else if (partId.find(".pantyhose") != std::string::npos) kind = "/n_panst_";
-    if (!kind) return false;
-    for (size_t at = path.find(kind); at != std::string::npos; at = path.find(kind, at + 1)) {
-        size_t state = at + std::strlen(kind);
-        if (state + 1 < path.size() && path[state + 1] == '/' && path[state] != 'a') return true;
-    }
-    return false;
-}
-
 bool onlyHelperMaterials(UnityFile& uf, const RendererInfo& r) {
     if (r.materials.empty()) return false;
     for (const auto& mp : r.materials) {
@@ -2530,6 +2513,25 @@ void settleHeels(Scene& scene) {
 
 
 } // namespace
+
+// True when the path ("/a/b/") runs through a clothes-state node other than the worn one: n_top_b, n_bot_c, n_panst_b ...
+// Only the slot's OWN state family counts. A mod can wear a top-shaped prefab in the gloves slot, where its
+// n_top_b1 node is part of the worn outfit (the game never hides a gloves prefab by clothing state) - the
+// family is matched against the slot id so such a piece is kept instead of being skipped as "pulled off".
+// The underwear slots share the garment state families: a bra prefab has n_top_a/b/c, panties (shorts) n_bot_*,
+// socks the same n_panst_* as pantyhose - their b/c nodes are the pulled-aside / pulled-off variants too.
+bool HiddenByClothesState(const std::string& path, const std::string& partId) {
+    const char* kind = nullptr;
+    if (partId.find(".top") != std::string::npos || partId.find(".bra") != std::string::npos) kind = "/n_top_";
+    else if (partId.find(".bottom") != std::string::npos || partId.find(".shorts") != std::string::npos) kind = "/n_bot_";
+    else if (partId.find(".pantyhose") != std::string::npos || partId.find(".socks") != std::string::npos) kind = "/n_panst_";
+    if (!kind) return false;
+    for (size_t at = path.find(kind); at != std::string::npos; at = path.find(kind, at + 1)) {
+        size_t state = at + std::strlen(kind);
+        if (state + 1 < path.size() && path[state + 1] == '/' && path[state] != 'a') return true;
+    }
+    return false;
+}
 
 // How much a texel counts as a skin-tone sample: opaque, light and low-chroma. Saturated features (lips, blush,
 // eye shadow) and dark strokes (lashes, outlines) are excluded so they do not pull the skin average.
@@ -4532,11 +4534,11 @@ Scene Assemble(const card::Card& card, resolve::Resolver& resolver, const Assemb
             // an empty black hole.)
             // A garment prefab holds one node per clothes state: n_top_a / n_bot_a is the worn state, b and c the pulled-off
             // ones (c = shorts or skirt hanging from one leg); an object inactive in the prefab is off in every state.
-            bool hiddenByDefault = !r.active || hiddenClothesState(path, ref.partId) || (!hiddenOptions.empty() && uf->isUnderGameObject(r.xformId, hiddenOptions)) ||
+            bool hiddenByDefault = !r.active || HiddenByClothesState(path, ref.partId) || (!hiddenOptions.empty() && uf->isUnderGameObject(r.xformId, hiddenOptions)) ||
                                    (ref.group == "Head" && (contains(r.name, "namida") || contains(r.name, "gag_eye")));
             if (std::getenv("CARDBRIDGE_DEBUG_PARTS"))
                 std::fprintf(stderr, "part %s renderer '%s' active=%d hiddenState=%d underHidden=%d -> %s\n", ref.partId.c_str(), r.name.c_str(),
-                             r.active ? 1 : 0, hiddenClothesState(path, ref.partId) ? 1 : 0,
+                             r.active ? 1 : 0, HiddenByClothesState(path, ref.partId) ? 1 : 0,
                              (!hiddenOptions.empty() && uf->isUnderGameObject(r.xformId, hiddenOptions)) ? 1 : 0,
                              hiddenByDefault ? "SKIP" : "keep");
             if (hiddenByDefault) { skipped.push_back(r.name); continue; }

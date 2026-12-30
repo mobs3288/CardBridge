@@ -134,6 +134,12 @@ struct AssembleOptions {
 // were measured against the game as stored. Checked against the game's own render textures: the iris result was 16/255 off drawn as stored, 1 in linear.
 bool CreateRunsInLinearLight(const std::string& materialName);
 
+// True when an item prefab path ("/a/b/") runs through a clothes-state node other than the worn "a" one
+// (n_top_b, n_bot_c, n_panst_b) of the state family belonging to that slot: top/bra use n_top_*, bottom/shorts
+// n_bot_*, pantyhose/socks n_panst_*. A prefab worn in a slot without a state family (gloves, shoes, accessories)
+// keeps all its nodes; a longer node name such as n_top_b1 is not a state node.
+bool HiddenByClothesState(const std::string& path, const std::string& partId);
+
 // True for both KK (Shader Forge/main_hair[_front]) and KKS
 // (Koikano/hair_main_sun_front, hair_main_low_sun) hair shader families.
 // Exposed so the tint rule can be regression-tested without game files.

@@ -2,6 +2,12 @@
 
 All notable changes to CardBridge are documented here, following [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). CardBridge did not keep a changelog before 0.3.0; entries for earlier releases were reconstructed from the git history and the release notes that shipped with those releases, and are not expanded beyond what those show.
 
+## [0.18.25] - 2026-12-30
+
+### Fixed
+
+- **Underwear (bra, panties) and socks no longer draw their pulled-aside / pulled-off variants on top of the worn one.** Modded underwear and sock prefabs keep all clothing states in one prefab (`n_top_a/b/c`, `n_bot_a/b/c`, `n_panst_a/b/c`). The clothes-state filter only mapped the top, bottom and pantyhose slot ids, so `outfitN.bra`, `outfitN.shorts` and `outfitN.socks` kept every state node: the worn bra/shorts rendered together with the `b`/`c` "open" versions (Tohsaka Rin card, DeathWeasel Bras/Panties and New Bikini sets). Bra and shorts now use their prefab's `n_top_` / `n_bot_` state family, socks the `n_panst_` family, like the matching outerwear slots. Unit test added.
+
 ## [0.18.24] - 2026-12-27
 
 ### Fixed

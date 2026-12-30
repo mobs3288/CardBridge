@@ -882,6 +882,26 @@ void unitTests() {
         CHECK(CreateRunsInLinearLight("cf_m_eye_create") && CreateRunsInLinearLight("cf_m_eyewhite_create") && CreateRunsInLinearLight("cf_m_clothesN_create"));
         CHECK(!CreateRunsInLinearLight("cf_m_face_create") && !CreateRunsInLinearLight("cf_m_body_create") && !CreateRunsInLinearLight(""));
     });
+    test("clothes state: worn a variants are kept, pulled-off b/c variants hidden per slot family (top/bra, bottom/shorts, pantyhose/socks)", [] {
+        using assemble::HiddenByClothesState;
+        CHECK(!HiddenByClothesState("/root/clothes_00/n_top_a/o_top_a", "outfit0.top"));
+        CHECK(HiddenByClothesState("/root/clothes_00/n_top_b/o_top_b", "outfit0.top"));
+        CHECK(HiddenByClothesState("/root/clothes_00/n_top_c/o_top_c", "outfit0.top"));
+        CHECK(HiddenByClothesState("/root/clothes_00/n_top_b/o_bra_b", "outfit0.bra"));
+        CHECK(!HiddenByClothesState("/root/clothes_00/n_bot_b/o_bra_b", "outfit0.bra"));
+        CHECK(!HiddenByClothesState("/root/clothes_00/n_bot_a/o_bot_a", "outfit0.bottom"));
+        CHECK(HiddenByClothesState("/root/clothes_00/n_bot_b/o_bot_b", "outfit0.bottom"));
+        CHECK(HiddenByClothesState("/root/clothes_00/n_bot_b/o_shorts_b", "outfit0.shorts"));
+        CHECK(HiddenByClothesState("/root/clothes_00/n_bot_c/o_shorts_c", "outfit0.shorts"));
+        CHECK(!HiddenByClothesState("/root/clothes_00/n_bot_a/o_shorts_a", "outfit0.shorts"));
+        CHECK(HiddenByClothesState("/root/clothes_00/n_panst_b/n_panst_c/o", "outfit0.pantyhose"));
+        CHECK(HiddenByClothesState("/root/clothes_00/n_panst_a/n_panst_c/o_socks_c", "outfit0.socks"));
+        CHECK(!HiddenByClothesState("/root/clothes_00/n_panst_a/o_socks_a", "outfit0.socks"));
+        CHECK(!HiddenByClothesState("/root/clothes_00/n_top_b1/o_top_b1", "outfit0.gloves"));
+        CHECK(!HiddenByClothesState("/root/clothes_00/n_top_b/o_top_b", "outfit0.gloves"));
+        CHECK(!HiddenByClothesState("/root/clothes_00/n_bot_b/o_shorts_b", "outfit0.acc00"));
+        CHECK(!HiddenByClothesState("/root/clothes_00/n_top_b1/o_top_b1", "outfit0.top"));
+    });
     test("painted face skin: a pale centre with a pink rim is equalised to the body skin tone, lip contrast kept, matching skin untouched", [] {
         using namespace assemble;
         const int S = 64;
