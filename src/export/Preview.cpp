@@ -1914,7 +1914,7 @@ void BakeShaderTextures(assemble::Scene& scene, int maxSize, bool lit, std::stri
                     ramp.push_back(row);
                 }
                 mat.toon = std::move(ramp);
-                assemble::FlattenFaceSkinToon(mat);   // face stays flat-lit like the card; no N.L terminator patch across nose/mouth
+                assemble::FlattenSkinToon(mat);   // face and body skin stay flat-lit like the card; no N.L terminator patch or skin-subcolour band
             }
         }
 

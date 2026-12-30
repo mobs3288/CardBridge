@@ -2755,28 +2755,33 @@ void unitTests() {
         }
         CHECK(red > 100 && dark < red / 2);   // the surface colour, not the dark edge colour, fills the mesh
     });
-    test("face skin toon ramp: the face stays flat-lit while body, hair and face inks keep their measured ramp", [] {
+    test("skin toon ramp: face and body skin stay flat-lit together while hair, clothes and face inks keep their measured ramp", [] {
         using namespace assemble;
-        SceneMaterial face, faceCopy, kksFace, body, faceInk, hair;
+        SceneMaterial face, faceCopy, kksFace, body, bodyCopy, kksBody, faceInk, hair;
         face.name = "cf_m_face_00"; face.shader = "Shader Forge/main_skin";
         faceCopy.name = "cf_m_face_00_Copy"; faceCopy.shader = "Shader Forge/main_skin";
-        kksFace.name = "cf_m_face_00"; kksFace.shader = "Koikano/main_skin";
+        kksFace.name = "cm_m_face_00"; kksFace.shader = "Koikano/main_skin";
         body.name = "cf_m_body"; body.shader = "Shader Forge/main_skin";
+        bodyCopy.name = "cf_m_body_Copy"; bodyCopy.shader = "Shader Forge/main_skin";
+        kksBody.name = "cm_m_body"; kksBody.shader = "Koikano/main_skin";
         faceInk.name = "cf_m_face_00"; faceInk.shader = "Shader Forge/toon_eye_lod0";
         hair.name = "cf_m_hair_b_16_00"; hair.shader = "Shader Forge/main_hair";
         CHECK(IsFaceSkinMaterial(face) && IsFaceSkinMaterial(faceCopy) && IsFaceSkinMaterial(kksFace));
-        CHECK(!IsFaceSkinMaterial(body) && !IsFaceSkinMaterial(faceInk) && !IsFaceSkinMaterial(hair));
-        for (SceneMaterial* m : {&face, &faceCopy, &kksFace, &body, &faceInk, &hair}) {
+        CHECK(IsBodySkinMaterial(body) && IsBodySkinMaterial(bodyCopy) && IsBodySkinMaterial(kksBody));
+        CHECK(!IsBodySkinMaterial(face) && !IsBodySkinMaterial(faceInk) && !IsBodySkinMaterial(hair));
+        CHECK(IsSkinMaterial(face) && IsSkinMaterial(body) && IsSkinMaterial(kksFace) && IsSkinMaterial(kksBody));
+        CHECK(!IsSkinMaterial(faceInk) && !IsSkinMaterial(hair));
+        for (SceneMaterial* m : {&face, &faceCopy, &kksFace, &body, &bodyCopy, &kksBody, &faceInk, &hair}) {
             m->toon.assign(kToonRows, Vec3{1, 1, 1});
             m->toon.back() = {0.35f, 0.30f, 0.25f};   // the measured main_skin shade step
         }
-        for (SceneMaterial* m : {&face, &faceCopy, &kksFace, &body, &faceInk, &hair}) FlattenFaceSkinToon(*m);
-        for (const SceneMaterial* m : {&face, &faceCopy, &kksFace})
+        for (SceneMaterial* m : {&face, &faceCopy, &kksFace, &body, &bodyCopy, &kksBody, &faceInk, &hair}) FlattenSkinToon(*m);
+        for (const SceneMaterial* m : {&face, &faceCopy, &kksFace, &body, &bodyCopy, &kksBody})
             for (const auto& row : m->toon) CHECK(row.x == 1.0f && row.y == 1.0f && row.z == 1.0f);
-        CHECK(body.toon.back().x == 0.35f && faceInk.toon.back().x == 0.35f && hair.toon.back().x == 0.35f);
+        CHECK(faceInk.toon.back().x == 0.35f && hair.toon.back().x == 0.35f);
 
-        // The software MMD view must show the painted texture unchanged on the face (no toon step darkening), while a
-        // body material with the same measured ramp keeps its shading.
+        // The software Lit/MMD view must show the painted skin texture unchanged on both face and body (no toon step
+        // darkening or skin-subcolour band at the neck), while a non-skin material with the same measured ramp keeps its shading.
         auto rampView = [](const char* name) {
             Scene s;
             SceneTexture white;
@@ -2785,7 +2790,7 @@ void unitTests() {
             SceneMaterial m;
             m.name = name; m.shader = "Shader Forge/main_skin"; m.texture = 0;
             m.toon.assign(kToonRows, Vec3{0.4f, 0.4f, 0.4f});
-            FlattenFaceSkinToon(m);
+            FlattenSkinToon(m);
             s.materials.push_back(m);
             SceneMesh mesh;
             for (Vec3 p : {Vec3{-0.5f, 0.0f, 0.0f}, Vec3{0.5f, 0.0f, 0.0f}, Vec3{0.5f, 1.0f, 0.0f}, Vec3{-0.5f, 1.0f, 0.0f}}) {
@@ -2803,7 +2808,49 @@ void unitTests() {
             return static_cast<int>((px[16 * 32 + 16] >> 16) & 255);   // the quad fills the centre of the view
         };
         CHECK(rampView("cf_m_face_00") == 255);
-        CHECK(rampView("cf_m_body") < 220);
+        CHECK(rampView("cf_m_body") == 255);
+        CHECK(rampView("cf_m_hair_b_16_00") < 220);
+    });
+    test("flat skin ramp: BindFlatSkinRamp binds one shared white 1x1 _RampG to face and body skin only, replacing an existing binding", [] {
+        using namespace assemble;
+        Scene s;
+        SceneTexture other;
+        other.name = "other_ramp"; other.width = other.height = 1; other.rgba = {0, 0, 0, 255};
+        s.textures.push_back(other);
+        auto addMat = [&](const char* name, const char* shader) {
+            SceneMaterial m;
+            m.name = name; m.shader = shader;
+            s.materials.push_back(m);
+            return static_cast<int>(s.materials.size()) - 1;
+        };
+        const int face = addMat("cf_m_face_00", "Shader Forge/main_skin");
+        const int body = addMat("cf_m_body", "Shader Forge/main_skin");
+        const int kksBody = addMat("cm_m_body", "Koikano/main_skin");
+        const int top = addMat("cf_m_top_hansodeOut", "Shader Forge/main_opaque");
+        const int hair = addMat("cf_m_hair_b_16_00", "Shader Forge/main_hair");
+        const int ink = addMat("cf_m_face_00", "Shader Forge/toon_eye_lod0");
+        {   // an existing skin _RampG binding is replaced, its scale/offset reset
+            SceneTexBinding tb; tb.name = "_RampG"; tb.texture = 0; tb.st = {0.5f, 0.5f, 0.1f, 0.2f};
+            s.materials[static_cast<size_t>(body)].texProps.push_back(tb);
+        }
+        const int ramp = BindFlatSkinRamp(s);
+        CHECK(ramp == 1 && s.textures.size() == 2);
+        const SceneTexture& t = s.textures[static_cast<size_t>(ramp)];
+        CHECK(t.width == 1 && t.height == 1 && t.clamp && !t.srgb && t.rgba.size() == 4);
+        CHECK(t.rgba[0] == 255 && t.rgba[1] == 255 && t.rgba[2] == 255 && t.rgba[3] == 255);
+        auto rampOf = [&](int mi) {
+            int found = -1, count = 0;
+            for (const auto& tb : s.materials[static_cast<size_t>(mi)].texProps) if (tb.name == "_RampG") { found = tb.texture; ++count; }
+            return count == 0 ? -1 : (count == 1 ? found : -2);
+        };
+        CHECK(rampOf(face) == ramp && rampOf(body) == ramp && rampOf(kksBody) == ramp);
+        CHECK(rampOf(top) == -1 && rampOf(hair) == -1 && rampOf(ink) == -1);
+        for (const auto& tb : s.materials[static_cast<size_t>(body)].texProps)
+            if (tb.name == "_RampG") CHECK(tb.st.x == 1.0f && tb.st.y == 1.0f && tb.st.z == 0.0f && tb.st.w == 0.0f);
+        // Calling it again is idempotent (reuses the white ramp, keeps one binding per skin material).
+        CHECK(BindFlatSkinRamp(s) == ramp && s.textures.size() == 2);
+        CHECK(rampOf(face) == ramp && rampOf(body) == ramp && rampOf(kksBody) == ramp);
+        CHECK(rampOf(top) == -1 && rampOf(hair) == -1 && rampOf(ink) == -1);
     });
     test("MMD shadow flags: cloth, hair, shoes and accessories cast the silhouette; transparent cloth only loses receive", [] {
         using namespace assemble;

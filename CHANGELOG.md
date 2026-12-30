@@ -2,6 +2,12 @@
 
 All notable changes to CardBridge are documented here, following [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). CardBridge did not keep a changelog before 0.3.0; entries for earlier releases were reconstructed from the git history and the release notes that shipped with those releases, and are not expanded beyond what those show.
 
+## [0.18.29] - 2026-12-30
+
+### Fixed
+
+- **Face and body skin are now shaded alike in every view, so the head no longer reads as a different shader from the neck and body (the tan band under the jaw is gone).** Only the face's toon ramp was flattened; the body kept the game's `main_skin` shade step. In the GPU game-shader view that step turns the body's grazing-angle normals - the neck under the jaw, the silhouette of the limbs - into the saturated skin-subcolour tan while the face's card-facing normals stay lit, leaving a hard tone/brightness seam between the pale face and the tan neck/body. Face and body skin are now flat-lit together: `BindFlatSkinRamp` binds a white 1x1 `_RampG` ramp on the face and body skin materials (`cf_m_face*`/`cf_m_body*`, KKS `cm_m_*`) for the shader view, and `FlattenSkinToon` (formerly `FlattenFaceSkinToon`) flattens both measured ramps for the software Lit view and the exported PMX toon textures; hair, clothes, accessories and face inks keep their measured ramps. The baked skin textures still carry the authored form (skin shade, AO, line mask) and the painted-face tone matcher is unchanged. Body MaterialEditor overrides and `_DetailMask` behaviour stay as in 0.18.27/0.18.28. Verified on `KK_320674.png` (side view tan band `(245,187,160)` becomes lit skin `(255,235,224)`, matching the face), with Red Rose, Kafka ZZZ and Rin re-rendered before/after (changes limited to skin shading pixels, no blotches or seams). Unit tests added.
+
 ## [0.18.28] - 2026-12-30
 
 ### Fixed

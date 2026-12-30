@@ -580,13 +580,27 @@ inline bool IsFaceSkinMaterial(const SceneMaterial& mat) {
     return mat.name.rfind("cf_m_face", 0) == 0 || mat.name.rfind("cm_m_face", 0) == 0;
 }
 
+// The body's skin sheet: the main_skin material of the body (cf_m_body and its copies; KKS uses cm_m_body).
+inline bool IsBodySkinMaterial(const SceneMaterial& mat) {
+    if (mat.shader.find("main_skin") == std::string::npos) return false;
+    return mat.name.rfind("cf_m_body", 0) == 0 || mat.name.rfind("cm_m_body", 0) == 0;
+}
+
+// All of the character's skin (face and body). The two sheets must be shaded alike: the game's main_skin shade step
+// turns the body's grazing-angle normals (the neck under the jaw, the silhouette of the limbs) into the saturated
+// skin-subcolour tan while the face's card-facing normals stay lit, so flattening only the face makes the head read
+// as a different shader than the neck and body. Skin is flat-lit together; hair and clothes keep their measured ramps.
+inline bool IsSkinMaterial(const SceneMaterial& mat) { return IsFaceSkinMaterial(mat) || IsBodySkinMaterial(mat); }
+
 // The game lights the face from the camera axis, where a face's normals stay on the flat-shaded (lit) side of the
 // main_skin shade ramp. Under MMD's diagonal light (or any off-axis view) the ramp's hard N.L step cuts across the
-// face's rounded normals and paints a tan patch around the nose and mouth. The baked face texture already carries
-// the authored features (eye shadow, blush, lips), so the face skin's toon ramp is flattened to white (lit at every
-// angle) once it has been measured; body, hair and clothes keep their measured ramps. Called by BakeShaderTextures.
-inline void FlattenFaceSkinToon(SceneMaterial& mat) {
-    if (IsFaceSkinMaterial(mat)) mat.toon.assign(static_cast<size_t>(kToonRows), Vec3{1, 1, 1});
+// face's rounded normals and paints a tan patch around the nose and mouth; on the body it paints the hard
+// skin-subcolour band under the jaw and along the limbs while the face stays lit. The baked skin textures already
+// carry the authored features (eye shadow, blush, lips) and form (skin shade, AO, line mask), so the skin's toon ramp
+// is flattened to white (lit at every angle) once it has been measured; hair, clothes and face inks keep their
+// measured ramps. Called by BakeShaderTextures.
+inline void FlattenSkinToon(SceneMaterial& mat) {
+    if (IsSkinMaterial(mat)) mat.toon.assign(static_cast<size_t>(kToonRows), Vec3{1, 1, 1});
 }
 
 // Unity's per-material `_MainTex_ST` transform (uv' = uv * st.xy + st.zw): the eye-look controller places the iris

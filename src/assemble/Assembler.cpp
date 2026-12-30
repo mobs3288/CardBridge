@@ -2669,6 +2669,50 @@ bool MatchFaceSkinToneToBody(std::vector<uint8_t>& rgba, int w, int h, const Vec
     return true;
 }
 
+int BindFlatSkinRamp(Scene& scene) {
+    int whiteRamp = -1;
+    for (auto& m : scene.materials) {
+        if (!IsSkinMaterial(m)) continue;
+        if (whiteRamp < 0) {
+            // Reuse an existing white ramp if a caller runs this twice on the same scene.
+            for (size_t i = 0; i < scene.textures.size(); ++i) {
+                const SceneTexture& t = scene.textures[i];
+                if (t.name == "skin_flat_ramp" && t.width == 1 && t.height == 1 && t.rgba.size() == 4 &&
+                    t.rgba[0] == 255 && t.rgba[1] == 255 && t.rgba[2] == 255) {
+                    whiteRamp = static_cast<int>(i);
+                    break;
+                }
+            }
+            if (whiteRamp < 0) {
+                SceneTexture t;
+                t.name = "skin_flat_ramp";
+                t.source = "flat-lit skin ramp";
+                t.width = t.height = 1;
+                t.rgba = {255, 255, 255, 255};
+                t.clamp = true;
+                t.srgb = false;
+                t.pixelHash = Fnv1a64(t.rgba.data(), t.rgba.size());
+                whiteRamp = static_cast<int>(scene.textures.size());
+                scene.textures.push_back(std::move(t));
+            }
+        }
+        bool found = false;
+        for (auto& tb : m.texProps) {
+            if (tb.name != "_RampG") continue;
+            tb.texture = whiteRamp;
+            tb.st = Vec4{1, 1, 0, 0};
+            found = true;
+        }
+        if (!found) {
+            SceneTexBinding tb;
+            tb.name = "_RampG";
+            tb.texture = whiteRamp;
+            m.texProps.push_back(std::move(tb));
+        }
+    }
+    return whiteRamp;
+}
+
 class UnityMaskLookup : public MaskLookup {
 public:
     const unity::UnityFile* uf = nullptr;
@@ -5237,6 +5281,14 @@ Scene Assemble(const card::Card& card, resolve::Resolver& resolver, const Assemb
             m.texture = ni;
             for (auto& tb : m.texProps) if (tb.name == "_MainTex") tb.texture = ni;
         }
+    }
+    {   // Skin is flat-lit together in the game-shader view too: the main_skin shade step turns the body's grazing-angle
+        // normals (the neck under the jaw, the silhouette of the limbs) into the saturated skin-subcolour tan while the
+        // face's card-facing normals stay lit, so the head reads as a different shader from the neck and body. Binding a
+        // white _RampG on the face and body skin materials keeps the shader on the lit branch; the baked skin texture
+        // already carries the authored form (skin shade, AO, line mask), and FlattenSkinToon flattens the measured
+        // ramp for the software and exported views to match. Hair, clothes and accessories keep the game ramp.
+        BindFlatSkinRamp(scene);
     }
     // A MaterialEditor MainTex edit on the shared KK/KKS eye material can carry an authored iris image. When the
     // card's own pupil row supplied the eye create job a real iris, that generated eye is the maker's eye and the

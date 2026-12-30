@@ -159,6 +159,15 @@ void SoftenNoseLineAlpha(std::vector<uint8_t>& rgba, int w, int h);
 // a face already matching the body tone (base-game mask-tinted skin, authored painted face) returns false untouched.
 bool MatchFaceSkinToneToBody(std::vector<uint8_t>& rgba, int w, int h, const Vec3& bodyTone);
 
+// Binds a white 1x1 _RampG to every face and body skin material (main_skin with a cf_m_face*/cf_m_body* name; KKS
+// cm_m_* too) so the GPU game-shader view stays on the lit branch of main_skin's toon shade step, exactly like the
+// flattened toon ramp of the software and exported views (FlattenSkinToon). The shade step otherwise turns the
+// body's grazing-angle normals - the neck under the jaw, the limbs' silhouette - into the saturated skin-subcolour
+// tan while the face stays lit, making the head read as a different shader from the neck and body. Hair, clothes
+// and accessories keep the game ramp. Returns the scene index of the shared white ramp texture (or -1 if no skin),
+// adding it once; safe to call again (an existing _RampG binding on skin is replaced, the texture is reused).
+int BindFlatSkinRamp(Scene& scene);
+
 // A face skin material whose _DetailMask was replaced by the card's MaterialEditor image carries a hand-drawn channel
 // zone mask (typically blue rim-light zones around the eyes / lips / nails). Colour noise in its red channel (e.g. 8/255
 // left in a pure-blue zone) is magnified by main_skin's detail-highlight tint; baked flat and colour-graded it tints
