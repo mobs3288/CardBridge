@@ -922,7 +922,7 @@ void unitTests() {
                 p[0] = 190; p[1] = 110; p[2] = 130;
             }
         const Vec3 body{0.99f * 255.0f, 0.9405f * 255.0f, 0.891f * 255.0f};
-        CHECK(MatchPaleFaceSkinTone(img, S, S, body));
+        CHECK(MatchFaceSkinToneToBody(img, S, S, body));
         auto at = [&](int x, int y) -> const uint8_t* { return &img[(static_cast<size_t>(y) * S + x) * 4]; };
         const uint8_t* centre = at(31, 20);
         CHECK(std::fabs(centre[0] - body.x) < 8.0f && std::fabs(centre[1] - body.y) < 8.0f && std::fabs(centre[2] - body.z) < 8.0f);
@@ -930,12 +930,36 @@ void unitTests() {
         CHECK(std::fabs(rim[0] - body.x) < 12.0f && std::fabs(rim[1] - body.y) < 12.0f && std::fabs(rim[2] - body.z) < 12.0f);
         const uint8_t* lip = at(30, 42);
         CHECK(lip[1] < centre[1] - 60 && lip[0] > lip[1]);
-        CHECK(!MatchPaleFaceSkinTone(img, S, S, body));   // already matched; second call leaves it alone
+        CHECK(!MatchFaceSkinToneToBody(img, S, S, body));   // already matched; second call leaves it alone
         std::vector<uint8_t> warm(static_cast<size_t>(32) * 32 * 4, 255);
-        for (size_t i = 0; i < warm.size(); i += 4) { warm[i] = 230; warm[i + 1] = 205; warm[i + 2] = 195; }
+        for (size_t i = 0; i < warm.size(); i += 4) { warm[i] = 248; warm[i + 1] = 234; warm[i + 2] = 222; }
         const std::vector<uint8_t> before = warm;
-        CHECK(!MatchPaleFaceSkinTone(warm, 32, 32, body));
+        CHECK(!MatchFaceSkinToneToBody(warm, 32, 32, body));
         CHECK(warm == before);
+    });
+    test("painted face skin: a darker, warmer painted face is equalised to a paler body tone, eye shadow and lips kept", [] {
+        using namespace assemble;
+        const int S = 64;
+        std::vector<uint8_t> img(static_cast<size_t>(S) * S * 4, 255);
+        for (int y = 0; y < S; ++y)
+            for (int x = 0; x < S; ++x) {
+                uint8_t* p = &img[(static_cast<size_t>(y) * S + x) * 4];
+                // tan pre-painted face sheet (the Red Rose mod head: 208, 193, 181)
+                p[0] = 208; p[1] = 193; p[2] = 181;
+            }
+        for (int y = 24; y < 34; ++y)   // saturated red eye shadow
+            for (int x = 18; x < 46; ++x) {
+                uint8_t* p = &img[(static_cast<size_t>(y) * S + x) * 4];
+                p[0] = 205; p[1] = 70; p[2] = 78;
+            }
+        const Vec3 body{251.0f, 233.5f, 227.4f};
+        CHECK(MatchFaceSkinToneToBody(img, S, S, body));
+        auto at = [&](int x, int y) -> const uint8_t* { return &img[(static_cast<size_t>(y) * S + x) * 4]; };
+        const uint8_t* skin = at(48, 10);
+        CHECK(std::fabs(skin[0] - body.x) < 12.0f && std::fabs(skin[1] - body.y) < 12.0f && std::fabs(skin[2] - body.z) < 12.0f);
+        const uint8_t* shadow = at(32, 29);
+        CHECK(shadow[0] > shadow[1] + 60);                         // saturated eye shadow stays red, not washed to skin
+        CHECK(!MatchFaceSkinToneToBody(img, S, S, body));          // already matched; second call leaves it alone
     });
     test("painted face skin: airbrushed pink eye/lip halos are neutralised to the body skin hue, lips and eye whites kept", [] {
         using namespace assemble;
@@ -962,7 +986,7 @@ void unitTests() {
                 p[0] = 255; p[1] = 255; p[2] = 255;
             }
         const Vec3 body{252.0f, 240.0f, 227.0f};
-        CHECK(MatchPaleFaceSkinTone(img, S, S, body));
+        CHECK(MatchFaceSkinToneToBody(img, S, S, body));
         auto at = [&](int x, int y) -> const uint8_t* { return &img[(static_cast<size_t>(y) * S + x) * 4]; };
         const uint8_t* skin = at(48, 12);
         CHECK(std::fabs(skin[0] - body.x) < 8.0f && std::fabs(skin[1] - body.y) < 8.0f && std::fabs(skin[2] - body.z) < 8.0f);
@@ -975,7 +999,7 @@ void unitTests() {
         CHECK(lip[1] < 130 && lip[0] - lip[1] > 60);                                // saturated lips stay authored
         const uint8_t* eye = at(15, 15);
         CHECK(eye[0] >= 248 && eye[1] >= 240 && eye[2] >= 225);                     // the near-neutral eye white stays light
-        CHECK(!MatchPaleFaceSkinTone(img, S, S, body));   // already matched; second call leaves it alone
+        CHECK(!MatchFaceSkinToneToBody(img, S, S, body));   // already matched; second call leaves it alone
     });
     test("MaterialEditor face detail mask: red highlight noise is cleared on a copy for face skin material only", [] {
         using namespace assemble;

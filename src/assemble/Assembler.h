@@ -151,13 +151,13 @@ bool IsHairShaderFamily(const std::string& shaderName);
 // authored style, so the same pass works on the stock black strokes and on mods' grey arcs alike. Exposed for tests.
 void SoftenNoseLineAlpha(std::vector<uint8_t>& rgba, int w, int h);
 
-// Equalises a pre-painted face skin texture that is paler/greyer than the body skin to the body skin tone (RGB 0..255):
-// the broad skin-tone field is moved to `bodyTone` while local facial detail keeps its contrast, and soft pink/colour
-// casts painted into the sheet (eye-socket rings, lip halos) are pulled to the body skin hue at their own luminance while
-// saturated/dark features (lips, eye shadow, line work) and near-neutral whites (eye holes) stay. Returns true and rewrites
-// `rgba` when the face is a pale low-chroma painted skin (mean chroma below 80% of the body tone's and luminance > 170);
-// a face already as saturated as the body (base-game mask-tinted skin, authored painted face) returns false untouched.
-bool MatchPaleFaceSkinTone(std::vector<uint8_t>& rgba, int w, int h, const Vec3& bodyTone);
+// Equalises a pre-painted face skin texture whose skin tone differs from the body skin (RGB 0..255) to the body skin
+// tone: the broad skin-tone field is moved to `bodyTone` while local facial detail keeps its contrast, and soft
+// pink/colour casts painted into the sheet (eye-socket rings, lip halos) are pulled to the body skin hue at their own
+// luminance while saturated/dark features (lips, eye shadow, line work) and near-neutral whites (eye holes) stay.
+// Returns true and rewrites `rgba` when the face is a light painted skin whose tone differs visibly from the body;
+// a face already matching the body tone (base-game mask-tinted skin, authored painted face) returns false untouched.
+bool MatchFaceSkinToneToBody(std::vector<uint8_t>& rgba, int w, int h, const Vec3& bodyTone);
 
 // A face skin material whose _DetailMask was replaced by the card's MaterialEditor image carries a hand-drawn channel
 // zone mask (typically blue rim-light zones around the eyes / lips / nails). Colour noise in its red channel (e.g. 8/255

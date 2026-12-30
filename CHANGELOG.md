@@ -2,6 +2,12 @@
 
 All notable changes to CardBridge are documented here, following [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). CardBridge did not keep a changelog before 0.3.0; entries for earlier releases were reconstructed from the git history and the release notes that shipped with those releases, and are not expanded beyond what those show.
 
+## [0.18.28] - 2026-12-30
+
+### Fixed
+
+- **A mod head's pre-painted face sheet that is darker/warmer than the card's body skin is now equalised to the body tone (Red Rose).** `MatchPaleFaceSkinTone` only handled paler/greyer sheets and skipped a tan painted face, leaving the head visibly darker than the neck and body - like a different shader. The matcher now equalises any light painted face whose RGB skin tone differs from the body's by 18 or more, while saturated makeup/eye shadow, line work and eye whites stay untouched; already-matching faces are unchanged. Body MaterialEditor overrides stay off as in 0.18.27.
+
 ## [0.18.27] - 2026-12-30
 
 ### Changed
