@@ -2,6 +2,13 @@
 
 All notable changes to CardBridge are documented here, following [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). CardBridge did not keep a changelog before 0.3.0; entries for earlier releases were reconstructed from the git history and the release notes that shipped with those releases, and are not expanded beyond what those show.
 
+## [0.18.26] - 2026-12-30
+
+### Fixed
+
+- **Mod cards whose face and body skin tones disagree now match in the viewer, software preview and export without blotches.** Two separate causes were fixed. (1) `cf_m_body` MaterialEditor Character overrides were still ignored, so a card's painted body sheet never reached the body while its painted face sheet did (Kafka ZZZ). The body now resolves those edits, and the MaterialEditor `_DetailMask` red detail-highlight channel is cleared on body skin just like face skin (G/B/A kept): the hand-painted highlight mask's red spots were what produced the white/pink blotches when the body override was applied. (2) The painted-face tone matcher only equalised pale/grey face sheets, leaving a darker or warmer pre-painted face sheet over a pale body (Red Rose). It now equalises any light pre-painted face whose skin tone differs visibly from the body's (RGB tone distance >= 18) while preserving saturated makeup, line work and eye whites; faces already matching their body (base-game heads, Rin, Marin, Friendly) are left byte-for-byte untouched. Unit and integration tests added.
+- **MaterialEditor detail-mask highlight cleanup now covers body skin too.** `ClearMaterialEditorDetailHighlight` (formerly face-only) clears the red highlight channel of a MaterialEditor `_DetailMask` on `cf_m_body`/`cm_m_body` as well as `cf_m_face`/`cm_m_face`, leaving the game's packed masks and other materials untouched.
+
 ## [0.18.25] - 2026-12-30
 
 ### Fixed

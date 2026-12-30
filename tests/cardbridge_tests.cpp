@@ -922,7 +922,7 @@ void unitTests() {
                 p[0] = 190; p[1] = 110; p[2] = 130;
             }
         const Vec3 body{0.99f * 255.0f, 0.9405f * 255.0f, 0.891f * 255.0f};
-        CHECK(MatchPaleFaceSkinTone(img, S, S, body));
+        CHECK(MatchFaceSkinToneToBody(img, S, S, body));
         auto at = [&](int x, int y) -> const uint8_t* { return &img[(static_cast<size_t>(y) * S + x) * 4]; };
         const uint8_t* centre = at(31, 20);
         CHECK(std::fabs(centre[0] - body.x) < 8.0f && std::fabs(centre[1] - body.y) < 8.0f && std::fabs(centre[2] - body.z) < 8.0f);
@@ -930,12 +930,36 @@ void unitTests() {
         CHECK(std::fabs(rim[0] - body.x) < 12.0f && std::fabs(rim[1] - body.y) < 12.0f && std::fabs(rim[2] - body.z) < 12.0f);
         const uint8_t* lip = at(30, 42);
         CHECK(lip[1] < centre[1] - 60 && lip[0] > lip[1]);
-        CHECK(!MatchPaleFaceSkinTone(img, S, S, body));   // already matched; second call leaves it alone
+        CHECK(!MatchFaceSkinToneToBody(img, S, S, body));   // already matched; second call leaves it alone
         std::vector<uint8_t> warm(static_cast<size_t>(32) * 32 * 4, 255);
-        for (size_t i = 0; i < warm.size(); i += 4) { warm[i] = 230; warm[i + 1] = 205; warm[i + 2] = 195; }
+        for (size_t i = 0; i < warm.size(); i += 4) { warm[i] = 248; warm[i + 1] = 234; warm[i + 2] = 222; }
         const std::vector<uint8_t> before = warm;
-        CHECK(!MatchPaleFaceSkinTone(warm, 32, 32, body));
+        CHECK(!MatchFaceSkinToneToBody(warm, 32, 32, body));
         CHECK(warm == before);
+    });
+    test("painted face skin: a darker, warmer painted face is equalised to a paler body tone, eye shadow and lips kept", [] {
+        using namespace assemble;
+        const int S = 64;
+        std::vector<uint8_t> img(static_cast<size_t>(S) * S * 4, 255);
+        for (int y = 0; y < S; ++y)
+            for (int x = 0; x < S; ++x) {
+                uint8_t* p = &img[(static_cast<size_t>(y) * S + x) * 4];
+                // tan pre-painted face sheet (the Red Rose mod head: 208, 193, 181)
+                p[0] = 208; p[1] = 193; p[2] = 181;
+            }
+        for (int y = 24; y < 34; ++y)   // saturated red eye shadow
+            for (int x = 18; x < 46; ++x) {
+                uint8_t* p = &img[(static_cast<size_t>(y) * S + x) * 4];
+                p[0] = 205; p[1] = 70; p[2] = 78;
+            }
+        const Vec3 body{251.0f, 233.5f, 227.4f};
+        CHECK(MatchFaceSkinToneToBody(img, S, S, body));
+        auto at = [&](int x, int y) -> const uint8_t* { return &img[(static_cast<size_t>(y) * S + x) * 4]; };
+        const uint8_t* skin = at(48, 10);
+        CHECK(std::fabs(skin[0] - body.x) < 12.0f && std::fabs(skin[1] - body.y) < 12.0f && std::fabs(skin[2] - body.z) < 12.0f);
+        const uint8_t* shadow = at(32, 29);
+        CHECK(shadow[0] > shadow[1] + 60);                         // saturated eye shadow stays red, not washed to skin
+        CHECK(!MatchFaceSkinToneToBody(img, S, S, body));          // already matched; second call leaves it alone
     });
     test("painted face skin: airbrushed pink eye/lip halos are neutralised to the body skin hue, lips and eye whites kept", [] {
         using namespace assemble;
@@ -962,7 +986,7 @@ void unitTests() {
                 p[0] = 255; p[1] = 255; p[2] = 255;
             }
         const Vec3 body{252.0f, 240.0f, 227.0f};
-        CHECK(MatchPaleFaceSkinTone(img, S, S, body));
+        CHECK(MatchFaceSkinToneToBody(img, S, S, body));
         auto at = [&](int x, int y) -> const uint8_t* { return &img[(static_cast<size_t>(y) * S + x) * 4]; };
         const uint8_t* skin = at(48, 12);
         CHECK(std::fabs(skin[0] - body.x) < 8.0f && std::fabs(skin[1] - body.y) < 8.0f && std::fabs(skin[2] - body.z) < 8.0f);
@@ -975,9 +999,9 @@ void unitTests() {
         CHECK(lip[1] < 130 && lip[0] - lip[1] > 60);                                // saturated lips stay authored
         const uint8_t* eye = at(15, 15);
         CHECK(eye[0] >= 248 && eye[1] >= 240 && eye[2] >= 225);                     // the near-neutral eye white stays light
-        CHECK(!MatchPaleFaceSkinTone(img, S, S, body));   // already matched; second call leaves it alone
+        CHECK(!MatchFaceSkinToneToBody(img, S, S, body));   // already matched; second call leaves it alone
     });
-    test("MaterialEditor face detail mask: red highlight noise is cleared on a copy for face skin material only", [] {
+    test("MaterialEditor detail mask: red highlight noise is cleared on a copy for face and body skin materials only", [] {
         using namespace assemble;
         auto makeMask = [](Scene& s, uint8_t red) {
             SceneTexture t;
@@ -1010,16 +1034,16 @@ void unitTests() {
             SceneMaterial face = faceMat("cf_m_face_00", "Shader Forge/main_skin");
             bind(face);
             face.detailMaskFromMaterialEditor = true;
-            CHECK(ClearMaterialEditorFaceDetailHighlight(s, face));
+            CHECK(ClearMaterialEditorDetailHighlight(s, face));
             CHECK(s.textures.size() == 2);
             CHECK(s.textures[0].rgba[0] == 8 && s.textures[0].rgba[2] == 255);   // source mask not mutated
             const SceneTexture& out = s.textures[static_cast<size_t>(face.texProps[0].texture)];
             CHECK(face.texProps[0].texture == 1);
             CHECK(out.rgba[0] == 0 && out.rgba[4 + 1] == 0 && out.rgba[4 + 2] == 255 && out.rgba[4 + 3] == 255);
-            CHECK(out.name.find("face_highlight_off") != std::string::npos);
+            CHECK(out.name.find("detail_highlight_off") != std::string::npos);
             CHECK(out.pixelHash != 7);
             // Second call sees a red-free copy and adds nothing more.
-            CHECK(ClearMaterialEditorFaceDetailHighlight(s, face));
+            CHECK(ClearMaterialEditorDetailHighlight(s, face));
             CHECK(s.textures.size() == 2);
             // KKS face skin (Koikano/main_skin) gets the same treatment.
             Scene s2;
@@ -1027,7 +1051,7 @@ void unitTests() {
             SceneMaterial kks = faceMat("cf_m_face_00", "Koikano/main_skin");
             bind(kks);
             kks.detailMaskFromMaterialEditor = true;
-            CHECK(ClearMaterialEditorFaceDetailHighlight(s2, kks));
+            CHECK(ClearMaterialEditorDetailHighlight(s2, kks));
             CHECK(s2.textures.size() == 2 && kks.texProps[0].texture == 1);
         }
         // The game's own packed cf_face_00_md (not a MaterialEditor image) keeps its red highlight dots.
@@ -1036,28 +1060,29 @@ void unitTests() {
             makeMask(s, 107);
             SceneMaterial face = faceMat("cf_m_face_00", "Shader Forge/main_skin");
             bind(face);
-            CHECK(!ClearMaterialEditorFaceDetailHighlight(s, face));
+            CHECK(!ClearMaterialEditorDetailHighlight(s, face));
             CHECK(s.textures.size() == 1 && face.texProps[0].texture == 0 && s.textures[0].rgba[0] == 107);
         }
-        // A non-face material (body skin, ink shader) or a clean mask is left alone.
+        // A body skin material gets the same red-channel clear; a non-skin material (ink shader) or a clean mask is left alone.
         {
             Scene s;
             makeMask(s, 8);
             SceneMaterial body = faceMat("cf_m_body", "Shader Forge/main_skin");
             bind(body);
             body.detailMaskFromMaterialEditor = true;
-            CHECK(!ClearMaterialEditorFaceDetailHighlight(s, body));
-            CHECK(s.textures.size() == 1 && body.texProps[0].texture == 0);
+            CHECK(ClearMaterialEditorDetailHighlight(s, body));
+            CHECK(s.textures.size() == 2 && body.texProps[0].texture == 1);
+            CHECK(s.textures[1].rgba[0] == 0 && s.textures[1].rgba[2] == 255);
             SceneMaterial ink = faceMat("cf_m_face_00", "Shader Forge/toon_eye_lod0");
             bind(ink);
             ink.detailMaskFromMaterialEditor = true;
-            CHECK(!ClearMaterialEditorFaceDetailHighlight(s, ink));
+            CHECK(!ClearMaterialEditorDetailHighlight(s, ink));
             Scene s2;
             makeMask(s2, 0);
             SceneMaterial clean = faceMat("cf_m_face_00", "Shader Forge/main_skin");
             bind(clean);
             clean.detailMaskFromMaterialEditor = true;
-            CHECK(ClearMaterialEditorFaceDetailHighlight(s2, clean));
+            CHECK(ClearMaterialEditorDetailHighlight(s2, clean));
             CHECK(s2.textures.size() == 1 && clean.texProps[0].texture == 0);
         }
     });
@@ -12262,6 +12287,52 @@ void integrationTests() {
         CHECK(again.pairsFound == 0);
         CHECK(again.verticesMoved == 0);
         CHECK(again.maxMove == 0.0f);
+    });
+    test("MaterialEditor: a card's body material overrides reach cf_m_body and its detail-mask highlight is cleared", [&] {
+        const int outfit = 0;
+        card::Card c = card::LoadCard(cardPath);
+        CHECK(c.supported);
+        const card::MaterialEdits me = card::LoadMaterialEdits(c.extended, outfit);
+        int bodyTexId = -1, detailTexId = -1;
+        for (const auto& m : me.mainTex) {
+            if (m.coordinate != outfit || m.objectType != card::MaterialEdits::Character || m.slot != 0 ||
+                m.material != "cf_m_body") continue;
+            if (m.property == "MainTex") bodyTexId = m.texId;
+            if (m.property == "DetailMask") detailTexId = m.texId;
+        }
+        if (bodyTexId < 0) { ++g_skipped; std::printf("[ SKIP ] card has no cf_m_body MaterialEditor MainTex override\n"); return; }
+        card::MaterialEdits::Image img;
+        CHECK(me.decode(bodyTexId, img) && img.width > 0);   // the embedded body sheet is readable
+        std::vector<std::string> issues;
+        resolve::ModIndex mi = resolve::ModIndex::Build(mods, env("CARDBRIDGE_TEST_MODCACHE"), &issues);
+        resolve::ListTable lists;
+        lists.loadBaseGame(library::AbdataRoot(lib), &issues);
+        resolve::Resolver resolver(mi, lists, library::AbdataRoot(lib));
+        assemble::AssembleOptions ao;
+        ao.outfit = outfit;
+        assemble::Scene scene = assemble::Assemble(c, resolver, ao);
+        bool bodyUsesOverride = false;
+        for (const auto& m : scene.materials) {
+            if (m.name != "cf_m_body") continue;
+            int ti = m.texture;
+            for (const auto& tb : m.texProps) if (tb.name == "_MainTex") ti = tb.texture;
+            if (ti >= 0 && static_cast<size_t>(ti) < scene.textures.size() &&
+                scene.textures[static_cast<size_t>(ti)].name == "card_tex_" + std::to_string(bodyTexId))
+                bodyUsesOverride = true;
+            if (detailTexId >= 0) {
+                int di = -1;
+                for (const auto& tb : m.texProps) if (tb.name == "_DetailMask") di = tb.texture;
+                CHECK(di >= 0 && static_cast<size_t>(di) < scene.textures.size());
+                if (di >= 0 && static_cast<size_t>(di) < scene.textures.size()) {
+                    const auto& dt = scene.textures[static_cast<size_t>(di)];
+                    CHECK(dt.name.find("_detail_highlight_off") != std::string::npos);
+                    bool redZero = true;
+                    for (size_t i = 0; i + 3 < dt.rgba.size(); i += 4) if (dt.rgba[i] != 0) { redZero = false; break; }
+                    CHECK(redZero);   // the MaterialEditor mask's red highlight channel is cleared, G/B/A kept
+                }
+            }
+        }
+        CHECK(bodyUsesOverride);   // not the create-job default skin: the body edit belongs to the Character object type like the head's face edit
     });
     test("layer import: the layered garment follows the same rig bones as the base outfit", [&] {
         const std::string srcEnvStr = env("CARDBRIDGE_TEST_LAYER_SRC");

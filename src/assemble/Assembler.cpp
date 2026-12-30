@@ -43,8 +43,8 @@ int g_shaderTextureMaxSize = 1024;
 void SetShaderTextureMaxSize(int side) { g_shaderTextureMaxSize = std::max(64, side); }
 int ShaderTextureMaxSize() { return g_shaderTextureMaxSize; }
 
-bool ClearMaterialEditorFaceDetailHighlight(Scene& scene, SceneMaterial& mat) {
-    if (!mat.detailMaskFromMaterialEditor || !IsFaceSkinMaterial(mat) || mat.name.find("create") != std::string::npos) return false;
+bool ClearMaterialEditorDetailHighlight(Scene& scene, SceneMaterial& mat) {
+    if (!mat.detailMaskFromMaterialEditor || !(IsFaceSkinMaterial(mat) || IsBodySkinMaterial(mat)) || mat.name.find("create") != std::string::npos) return false;
     for (auto& tb : mat.texProps) {
         if (tb.name != "_DetailMask") continue;
         if (tb.texture < 0 || static_cast<size_t>(tb.texture) >= scene.textures.size()) return false;
@@ -56,7 +56,7 @@ bool ClearMaterialEditorFaceDetailHighlight(Scene& scene, SceneMaterial& mat) {
             copy.rgba[i] = 0;
         }
         if (!any) return true;   // the mask carries no red highlight to bake
-        copy.name += "_face_highlight_off";
+        copy.name += "_detail_highlight_off";
         copy.pixelHash = Fnv1a64(copy.rgba.data(), copy.rgba.size());
         scene.textures.push_back(std::move(copy));
         tb.texture = static_cast<int>(scene.textures.size()) - 1;
@@ -1556,7 +1556,7 @@ struct Builder {
                 if (e->hasOffset) { bind->st.z = e->offset[0]; bind->st.w = e->offset[1]; }
             }
         }
-        if (sm.detailMaskFromMaterialEditor) ClearMaterialEditorFaceDetailHighlight(scene, sm);
+        if (sm.detailMaskFromMaterialEditor) ClearMaterialEditorDetailHighlight(scene, sm);
         if (hacWins) {   // game order: MaterialEditor edits, then HAC's run-time colours
             for (const auto& rp : runtime) {
                 bool found = false;
@@ -2566,24 +2566,28 @@ static bool meanSkinTone(const std::vector<uint8_t>& rgba, int w, int h, Vec3& t
 // A mod head's face skin can come from a pre-painted texture instead of the base white face texture tinted through
 // cf_face_00_mc: its list row carries ColorMaskTex = 0 (the create shader's missing mask defaults to white, whose
 // tint factor is 1 everywhere) or the card overrides the face material's MainTex in MaterialEditor. The body skin
-// still goes through cf_m_body_create (white base x card skinMainColor), so a pre-painted face that is paler and
-// greyer than the card's skin shows a white centre with a pink rim over a warmer body. This equals the texture's
-// low-frequency skin-tone field to the body's skin tone: each skin area is multiplied by target / its local
-// average skin colour, which removes the broad patch while local features (lips, eye shadow, outlines) keep
-// their contrast relative to the skin. The second step neutralises the soft colour casts airbrushed into such
-// a sheet (pale-pink rings around the eye holes, a pink halo around the lips): light, low-to-moderate chroma
-// skin pixels are pulled to the body skin hue at their own luminance (softened), so the patch reads as plain
-// skin instead of a colour blotch; saturated lips/eye shadow, dark line work and near-neutral whites (eye
-// holes) are left alone. A face already as saturated as the body (base heads, an authored painted face) is
-// left byte-for-byte alone.
-bool MatchPaleFaceSkinTone(std::vector<uint8_t>& rgba, int w, int h, const Vec3& bodyTone) {
+// still goes through cf_m_body_create (white base x card skinMainColor) or the card's painted body sheet, so a
+// pre-painted face whose skin tone differs from the body's (paler/greyer or darker/more saturated) shows a broad
+// colour patch over the body. This equals the texture's low-frequency skin-tone field to the body's skin tone:
+// each skin area is multiplied by target / its local average skin colour, which removes the broad patch while
+// local features (lips, eye shadow, outlines) keep their contrast relative to the skin. The second step neutralises
+// the soft colour casts airbrushed into such a sheet (pale-pink rings around the eye holes, a pink halo around the
+// lips): light, low-to-moderate chroma skin pixels are pulled to the body skin hue at their own luminance (softened),
+// so the patch reads as plain skin instead of a colour blotch; saturated lips/eye shadow, dark line work and
+// near-neutral whites (eye holes) are left alone. A face whose skin tone already matches the body (base heads,
+// an authored painted face within the tone tolerance) is left byte-for-byte alone.
+bool MatchFaceSkinToneToBody(std::vector<uint8_t>& rgba, int w, int h, const Vec3& bodyTone) {
     if (w <= 8 || h <= 8 || rgba.size() < static_cast<size_t>(w) * static_cast<size_t>(h) * 4) return false;
     Vec3 faceTone;
     float faceLum = 0.0f;
     if (!meanSkinTone(rgba, w, h, faceTone, faceLum)) return false;
-    const float faceChroma = std::max({faceTone.x, faceTone.y, faceTone.z}) - std::min({faceTone.x, faceTone.y, faceTone.z});
     const float bodyChroma = std::max({bodyTone.x, bodyTone.y, bodyTone.z}) - std::min({bodyTone.x, bodyTone.y, bodyTone.z});
-    if (faceLum < 170.0f || bodyChroma < 1.0f || faceChroma >= bodyChroma * 0.8f) return false;
+    if (faceLum < 170.0f || bodyChroma < 1.0f) return false;
+    // Only a visible broad tone difference: a face sheet that already carries the body's skin tone stays untouched
+    // (base-game mask-tinted heads sit within a few units of their body; a different painted tone is tens of units off).
+    const float dr = faceTone.x - bodyTone.x, dg = faceTone.y - bodyTone.y, db = faceTone.z - bodyTone.z;
+    constexpr float kMinToneDistance = 18.0f;
+    if (dr * dr + dg * dg + db * db < kMinToneDistance * kMinToneDistance) return false;
 
     const size_t n = static_cast<size_t>(w) * static_cast<size_t>(h);
     std::vector<uint8_t> srcChroma(n);   // the pre-tone chroma tells neutral whites (eye holes) from tinted skin
@@ -3335,6 +3339,9 @@ Scene Assemble(const card::Card& card, resolve::Resolver& resolver, const Assemb
                                  role == BodyRendererRole::Skip ? what : "extracted");
                 }
             }
+            b.meCoordinate = outfit;
+            b.meType = card::MaterialEdits::Character;   // MaterialEditor Character edits on the body's cf_m_body (MainTex / DetailMask / props)
+            b.meSlot = 0;
             for (const auto& r : bodyRenderers) {
                 if (!r.enabled) continue;
                 if (ClassifyBodyRenderer(r.name, cardSex) != BodyRendererRole::Skin) continue;
@@ -3457,6 +3464,7 @@ Scene Assemble(const card::Card& card, resolve::Resolver& resolver, const Assemb
                     }
                 }
             }
+            b.meType = -1;
             if (scene.createJobs.empty())   // the body's create material did not run
                 scene.warn("body", "body skin texture is built at runtime by the game from the card's skin settings; "
                                    "the card's base skin colour is used instead");
@@ -5225,7 +5233,7 @@ Scene Assemble(const card::Card& card, resolve::Resolver& resolver, const Assemb
             const int ti = mainTextureIndex(m);
             if (ti < 0) continue;
             SceneTexture copy = scene.textures[static_cast<size_t>(ti)];
-            if (!MatchPaleFaceSkinTone(copy.rgba, copy.width, copy.height, bodyTone)) continue;
+            if (!MatchFaceSkinToneToBody(copy.rgba, copy.width, copy.height, bodyTone)) continue;
             copy.name += "_tone";
             copy.pixelHash = Fnv1a64(copy.rgba.data(), copy.rgba.size());
             scene.textures.push_back(std::move(copy));

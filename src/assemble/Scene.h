@@ -164,7 +164,7 @@ struct SceneMaterial {
     int shaderIndex = -1;
     int readsColor = -1;              // whether the forward pixel program reads _Color (1 reads, 0 does not, -1 unknown)
     // _DetailMask was replaced by the card's MaterialEditor image: a hand-drawn channel zone mask (blue rim zones
-    // around eyes / lips / nails, ...), not the game's packed cf_face_00_md. See ClearMaterialEditorFaceDetailHighlight.
+    // around eyes / lips / nails, ...), not the game's packed cf_face_00_md. See ClearMaterialEditorDetailHighlight.
     bool detailMaskFromMaterialEditor = false;
     bool translucent = false;          // an alpha/translucency shader (the card's IBL_Shader_alpha and friends): the material keeps the texture's alpha and blends over what is behind it
     // The game shader's shade as a function of N.L, measured by BakeShaderTextures: kToonRows rows from N.L = 1 (top, fully lit) to
@@ -578,6 +578,12 @@ inline bool IsFaceInkShader(const std::string& shaderName) {
 inline bool IsFaceSkinMaterial(const SceneMaterial& mat) {
     if (mat.shader.find("main_skin") == std::string::npos) return false;
     return mat.name.rfind("cf_m_face", 0) == 0 || mat.name.rfind("cm_m_face", 0) == 0;
+}
+
+// The body's skin sheet: the main_skin material of the body (cf_m_body and its copies; KKS uses the same names).
+inline bool IsBodySkinMaterial(const SceneMaterial& mat) {
+    if (mat.shader.find("main_skin") == std::string::npos) return false;
+    return mat.name.rfind("cf_m_body", 0) == 0 || mat.name.rfind("cm_m_body", 0) == 0;
 }
 
 // The game lights the face from the camera axis, where a face's normals stay on the flat-shaded (lit) side of the
