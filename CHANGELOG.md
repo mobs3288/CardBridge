@@ -2,6 +2,12 @@
 
 All notable changes to CardBridge are documented here, following [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). CardBridge did not keep a changelog before 0.3.0; entries for earlier releases were reconstructed from the git history and the release notes that shipped with those releases, and are not expanded beyond what those show.
 
+## [0.18.27] - 2026-12-30
+
+### Changed
+
+- **Reverted the 0.18.26 body MaterialEditor override and painted-face tone matcher changes.** Applying the card's embedded `cf_m_body` skin sheet/DetailMask and the widened face-tone matching still looked wrong in use. Restores the 0.18.25 face/body behaviour and tests.
+
 ## [0.18.26] - 2026-12-30
 
 ### Fixed
