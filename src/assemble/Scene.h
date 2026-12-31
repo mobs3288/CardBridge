@@ -684,6 +684,13 @@ inline bool IsConstantColourShader(const std::string& shaderName) {
     return shaderName.find("mnpb") != std::string::npos;
 }
 
+// Whether a material must take the plain diffuse/textured path instead of running its game shader in the
+// software Lit view and the GPU view. mnpb evaluates to black in the SM4 emulator even after the body's
+// anatomy pieces have the card's skin texture bound, so the texture check must not disable the plain path.
+inline bool UsesPlainConstantPath(const SceneMaterial& mat) {
+    return IsConstantColourShader(mat.shader);
+}
+
 inline bool IgnoresTextureAlpha(const Scene& scene, const SceneMaterial& mat) {
     if (mat.fullyCutByAlpha) return false;   // the alpha test removes this whole mesh in the game, opaque shader name or not
     if (mat.shaderClipsAlpha) return false;   // the bake proved this shader clips: its low-alpha texels are real holes

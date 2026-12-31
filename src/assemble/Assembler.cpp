@@ -1991,11 +1991,13 @@ struct Builder {
                 if (warpOn && isFoot) bp = warpMat * bp;
                 // A garment worn through an accessory slot is bound to the body skeleton: Unity ignores the accessory node's
                 // transform for skinned meshes, so the attach anchor must not move it. Only a bone this item creates of its own
-                // hangs on the anchor; a bone the body rig already has is the rig's (like the clothing slots' path).
-                const int rigBi = bname.empty() ? -1 : scene.boneIndex(bname);
+                // hangs on the anchor; a bone the body rig already has is the rig's (like the clothing slots' path). A bone
+                // another item added (its own "root", ribbon chain, ...) is not the rig, even when the name matches: binding
+                // to it would stretch this item towards the other item's place (hair strands rooted at the bra's root).
+                const int rigBi = SharedRigBoneIndex(scene, bname);
                 if (rigBi >= 0) {
                     const auto rw = rig.world.find(bname);
-                    const Mat4 bw = rw != rig.world.end() ? rw->second : itemBoneWorld(uf, bid, prefabRoot, placement);
+                    const Mat4 bw = rw != rig.world.end() ? rw->second : scene.bones[static_cast<size_t>(rigBi)].world;
                     boneIdx.push_back(rigBi);
                     boneMat.push_back(bw * bp);
                     continue;
@@ -2814,6 +2816,13 @@ bool CreateRunsInLinearLight(const std::string& materialName) {
 
 bool IsHairShaderFamily(const std::string& shaderName) {
     return contains(shaderName, "hair");
+}
+
+int SharedRigBoneIndex(const Scene& scene, const std::string& name) {
+    if (name.empty()) return -1;
+    for (size_t i = 0; i < scene.bones.size(); ++i)
+        if (scene.bones[i].source == "rig" && scene.bones[i].name == name) return static_cast<int>(i);
+    return -1;
 }
 
 BodyRendererRole ClassifyBodyRenderer(const std::string& rendererName, int cardSex) {

@@ -3457,6 +3457,43 @@ void unitTests() {
                               "n_body_silhouette", "o_hit_kokan", "o_tang", "cf_j_kokan"})
             CHECK(role(n, 1) == BodyRendererRole::Skip);
     });
+    test("skinned accessories bind only to shared rig bones, not another item's own root", [] {
+        // A bra's own prefab bone "root" sits at the chest; a later accessory hair prefab also has a bone
+        // called "root" at the head. The accessory must not resolve its "root" to the bra's bone: only a
+        // source "rig" bone counts as the shared skeleton.
+        assemble::Scene s;
+        assemble::SceneBone braRoot;
+        braRoot.name = "root"; braRoot.source = "outfit0.bra";
+        s.bones.push_back(braRoot);
+        assemble::SceneBone spine;
+        spine.name = "cf_s_spine02"; spine.source = "rig";
+        s.bones.push_back(spine);
+        assemble::SceneBone rigRoot;
+        rigRoot.name = "root"; rigRoot.source = "rig";
+        s.bones.push_back(rigRoot);   // even if a rig bone with the same name exists later, the rig one wins
+        CHECK(assemble::SharedRigBoneIndex(s, "cf_s_spine02") == 1);
+        CHECK(assemble::SharedRigBoneIndex(s, "root") == 2);
+        CHECK(assemble::SharedRigBoneIndex(s, "missing") == -1);
+        CHECK(assemble::SharedRigBoneIndex(s, "") == -1);
+        // With no rig-owned "root" at all, the item bone is not found.
+        assemble::Scene noRig;
+        noRig.bones.push_back(braRoot);
+        CHECK(assemble::SharedRigBoneIndex(noRig, "root") == -1);
+        CHECK(assemble::SharedRigBoneIndex(noRig, "cf_s_spine02") == -1);
+    });
+    test("mnpb anatomy material keeps the plain path after a skin texture is bound", [] {
+        assemble::SceneMaterial m;
+        m.shader = "Shader Forge/mnpb";
+        m.texture = -1;
+        CHECK(assemble::IsConstantColourShader(m.shader));
+        CHECK(assemble::UsesPlainConstantPath(m));
+        m.texture = 5;   // the body skin texture Assembler binds to the anatomy materials
+        CHECK(assemble::UsesPlainConstantPath(m));
+        m.shader = "Koikano/mnpb_main";
+        CHECK(assemble::UsesPlainConstantPath(m));
+        m.shader = "Shader Forge/main_skin";
+        CHECK(!assemble::UsesPlainConstantPath(m));
+    });
     test("KKS shader blob: DXBC stage, cbuffer slots and texture bindings", [] {
         auto put32 = [](Bytes& b, uint32_t v) { for (int i = 0; i < 4; ++i) b.push_back(static_cast<uint8_t>(v >> (8 * i))); };
         auto text = [&](Bytes& b, const char* s) {

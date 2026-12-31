@@ -893,7 +893,9 @@ void RenderView(const assemble::Scene& scene, const ViewCamera& cam, int W, int 
             // materials through the plain textured path instead: the picture then matches the baked PMX.
             const bool alreadyBakedTex = mat.texture >= 0 && static_cast<size_t>(mat.texture) < scene.textures.size() &&
                                          scene.textures[static_cast<size_t>(mat.texture)].bakedInShaderBake;
-            const bool constantColour = mat.texture < 0 && assemble::IsConstantColourShader(mat.shader);
+            // mnpb evaluates to black in the SM4 interpreter whatever texture the material carries (the body's
+            // anatomy pieces get the body skin texture bound); always draw it through the plain textured path.
+            const bool constantColour = assemble::UsesPlainConstantPath(mat);
             if (sr && opt.mode == ViewMode::Lit && !mat.bakedLit && !alreadyBakedTex && !mat.shaderClipsAlpha && !constantColour) {   // game shaders only in Lit; diagonals replace shading entirely
                 if (vm.tangents.empty()) vm.tangents = ComputeTangents(mesh);
                 if (!RunVertexStage(*sr, mat, mesh, vm.tangents, scene.globalProps, L, camPos, vsOut)) sr = nullptr;

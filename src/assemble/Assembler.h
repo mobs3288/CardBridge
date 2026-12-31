@@ -38,6 +38,11 @@ inline bool HasUsableSkin(const unity::RendererInfo& r, const unity::MeshData& m
 enum class BodyRendererRole { Skip, Skin, Anatomy };
 BodyRendererRole ClassifyBodyRenderer(const std::string& rendererName, int cardSex);
 
+// Index of the shared rig bone (source "rig") named `name`, or -1. Item-owned bones added for a garment,
+// accessory or hair prefab (for example a prefab's own "root") are not the shared skeleton even when the
+// name matches: a skinned accessory must bind its vertices to its own copied bone, never to another item's.
+int SharedRigBoneIndex(const Scene& scene, const std::string& name);
+
 // An outer top sub-part's OverInnerMask applies to the inner garment of the same top: the sibling sub-part created
 // from the card's own subPartsId with a lower list category (e.g. the shirt under a jacket), never an unrelated
 // garment and never the cover itself. Exposed for tests so the rule can be checked without a real card/library.

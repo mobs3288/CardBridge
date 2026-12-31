@@ -2,6 +2,13 @@
 
 All notable changes to CardBridge are documented here, following [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). CardBridge did not keep a changelog before 0.3.0; entries for earlier releases were reconstructed from the git history and the release notes that shipped with those releases, and are not expanded beyond what those show.
 
+## [0.18.30] - 2026-12-31
+
+### Fixed
+
+- **Skinned accessories no longer bind their own bones to another item's bone that happens to share the name.** Mod hair accessories (DeathWeasel hair front/back, etc.) build their mesh on a prefab bone named `root`; the accessory binder looked bones up with a whole-scene name search, so when an earlier item (a bra, garment or accessory) had already added a bone with the same name, the hair's `root`-weighted vertices were skinned to that item's bone at the chest or waist instead of the hair's own `N_move` chain on `attach` node. The strand vertices then stretched from the head down to the torso as long pale sheets (KK_404600). `SharedRigBoneIndex` now resolves only bones owned by the shared character rig (`source == "rig"`); anything else gets the accessory's own scene bone. Verified on KK_404600: hair geometry bboxes return to the head (e.g. `cf_hair_f_31_02` y 10.59-12.94 -> 16.08-18.12) and the render matches the card portrait; unit test added.
+- **The nude body no longer shows a black patch at the crotch after hiding every outfit piece (Kafka ZZZ).** The body's anatomy pieces (`o_mnpa`/`o_mnpb`, Shader Forge/mnpb) are bound to the body skin texture by the assembler, but the Lit GPU view and software view only took the plain textured path when `mat.texture < 0`; with a texture bound they ran the mnpb shader, which the SM4 emulator evaluates to black. `UsesPlainConstantPath` now routes every mnpb material through the plain textured path regardless of a bound texture, so tick 1 all Outfit/Shoes/Accessories parts shows intact skin matching the Nude body option. Verified on Kafka ZZZ: the 89 pure-black crotch pixels in `gpu_view.png` become skin `(255,245,227)` matching the surrounding body, and the software previews agree; unit test added.
+
 ## [0.18.29] - 2026-12-30
 
 ### Fixed
