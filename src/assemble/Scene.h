@@ -572,6 +572,21 @@ inline bool IsFaceInkShader(const std::string& shaderName) {
            shaderName.find("toon_nose") != std::string::npos;
 }
 
+// The iris is the face-ink layer painted on the eyeball over the eye white: toon_eye* but not the toon_eyew* family
+// shared by the eye white, lashes, brows and nose line.
+inline bool IsFaceInkIris(const SceneMaterial& mat) {
+    return mat.shader.find("toon_eye") != std::string::npos &&
+           mat.shader.find("toon_eyew") == std::string::npos &&
+           mat.shader.find("toon_nose") == std::string::npos;
+}
+
+// Lifts iris (toon_eye*) vertices a couple of millimetres along their normals so the iris always sits in front of
+// the opaque eye white: the eye white is exported opaque (it keeps out of DanceXR's transparent depth prepass,
+// which otherwise drops the white behind the iris), and the lift keeps MMD's opaque eye white from depth-cutting
+// the iris where the eyeball surface curves in front of it. Vertices shared with any non-iris submesh are untouched.
+// Exposed for tests.
+void LiftIrisOverEyeWhite(Scene& scene);
+
 // The face's skin sheet: the main_skin material of the head (cf_m_face_00 and a mod's or MaterialEditor's copies
 // such as cf_m_face_00_Copy; KKS uses the same names). The body's skin is cf_m_body*, and the face paints are the
 // toon_* ink shaders, so neither matches.

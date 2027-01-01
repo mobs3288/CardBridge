@@ -91,6 +91,11 @@ int SphereTexture(pmx::Model& model, std::map<std::string, int>& done, const Exp
 }
 
 constexpr uint8_t kItemCutout = 64;   // main_item discards where 2 x alpha - 0.5 < 0: alpha below 0.25
+// MMD lights an opaque material with its 154/255 directional light: colour = texture * (diffuse * 154/255 +
+// ambient). A baked texture must be shown as authored, so its material keeps diffuse white and uses this
+// ambient to reach 1.0 (1 * 154/255 + 101/255 = 1) while remaining a normal coloured PMX material for viewers.
+constexpr float kMmdLight = 154.0f / 255.0f;
+constexpr float kMmdBakedAmbient = 1.0f - kMmdLight;
 
 bool IsTooth(const assemble::SceneMaterial& mat) {
     return mat.name.find("tooth") != std::string::npos || mat.name.find("canine") != std::string::npos;
@@ -265,15 +270,14 @@ MmdLook MmdMaterialLook(const assemble::Scene& scene, const assemble::SceneMater
     // No specular: the bake leaves the game's highlight out, and MMD's broad sheen (power 5) whitened the face, the hair and the shoes.
     look.specular = {0.0f, 0.0f, 0.0f};
     if (mat.bakedLit) {   // the texture holds the game's lighting already: show it as it is, no second shading
-        if (accessory) {
-            // The accessory mats are hair mats too, so the bake marks them bakedLit and zeroes the diffuse. Their
-            // baked textures hold the accessory's red gradient, though: MMD multiplies the texture by the material
-            // diffuse, so writing the mat's own diffuse shows the accessory instead of a solid black plate.
-            look.diffuse = mat.diffuse;
-        } else {
-            look.diffuse = {0.0f, 0.0f, 0.0f, look.diffuse.w};
-        }
-        look.ambient = {1.0f, 1.0f, 1.0f};
+        // Write a neutral white diffuse and the ambient that, together with MMD's 154/255 light, keeps the
+        // baked pixels as authored in MikuMikuDance. The old diffuse 0 + ambient 1 pair was only equivalent
+        // in MMD: viewers that multiply the texture by the material's diffuse (DanceXR) rendered every base
+        // hair material black, while the accessory hair (which had kept its diffuse) stayed coloured - the
+        // gold/black two-tone hair. A flat white toon ramp (written with the material) makes MMD's toon
+        // lookup constant so the 154/255 light and ambient sum to exactly 1.
+        look.diffuse = {1.0f, 1.0f, 1.0f, look.diffuse.w};
+        look.ambient = {kMmdBakedAmbient, kMmdBakedAmbient, kMmdBakedAmbient};
     } else if (!mat.toon.empty()) {
         look.ambient = {1.0f, 1.0f, 1.0f};   // MMD multiplies the lit colour by the ramp; the shade tint lives in the ramp now
     }
@@ -342,7 +346,13 @@ MmdLook MmdMaterialLook(const assemble::Scene& scene, const assemble::SceneMater
     // order unless the materials are in its transparent pass: an OPAQUE eye white writes depth and cuts
     // the iris wherever the eyeball curves in front of it (the pupil lost its top half under the lid).
     // A face-ink material the game composites therefore stays transparent, exactly like the iris.
-    const bool faceInkOverlay = assemble::IsFaceInkShader(mat.shader) && assemble::EffectiveRenderQueue(scene, mat) >= 2450;
+    // The exception is a face paint whose own texture is fully opaque (the eye white): it has no texture
+    // alpha to cut with, and keeping it out of the transparent pass avoids DanceXR's transparent depth
+    // prepass, which dropped the white layer behind the iris and left the sclera black. The iris sits a
+    // few millimetres in front of the eye white (Assembler's eye-ink pass), so MMD's opaque eye white no
+    // longer depth-cuts the iris.
+    const bool opaqueEyeWhite = opaqueTexture && mat.shader.find("toon_eyew") != std::string::npos;
+    const bool faceInkOverlay = assemble::IsFaceInkShader(mat.shader) && assemble::EffectiveRenderQueue(scene, mat) >= 2450 && !opaqueEyeWhite;
     const bool transparent = !ignoresAlpha && (mat.translucent || alphaCutout || (mat.alpha && !opaqueTexture && !alphaTestSolid) || faceInkOverlay);
     if (transparent) look.diffuse.w = 0.99f;  // an authored alpha texture or an alpha cutout needs the material below 1 so MikuMikuDance keeps it in its transparent pass
     look.drawFlags = mat.doubleSided || tooth ? 0x01 : 0x00;   // teeth: seen from inside a mouth, a single-sided mesh can face away from the camera
@@ -974,7 +984,15 @@ ExportResult ExportSceneImpl(const assemble::Scene& scene, const card::Card& car
                 pm.drawFlags = look.drawFlags;
                 pm.edgeColor = look.edgeColor;
                 pm.edgeSize = look.edgeSize;
-                if (!mat.toon.empty() && !mat.bakedLit) pm.toon = ToonTexture(mat.toon, model, toonFiles, opt);   // the game shader's shade, as the material's own toon ramp (bright at the top, like MMD's)
+                if (mat.bakedLit) {
+                    // Baked textures are unlit: give them a flat white toon ramp so MMD's toon lookup does not
+                    // shade the baked pixels a second time (the material's ambient and diffuse compensate the
+                    // 154/255 light in MmdMaterialLook). ToonTexture dedupes it with the white face-ink ramp.
+                    static const std::vector<Vec3> kWhiteRamp(assemble::kToonRows, Vec3{1.0f, 1.0f, 1.0f});
+                    pm.toon = ToonTexture(kWhiteRamp, model, toonFiles, opt);
+                } else if (!mat.toon.empty()) {
+                    pm.toon = ToonTexture(mat.toon, model, toonFiles, opt);   // the game shader's shade, as the material's own toon ramp (bright at the top, like MMD's)
+                }
                 if (look.sphere > 0) { pm.sphere = SphereTexture(model, sphereFiles, opt, look); pm.sphereMode = look.sphere == 1 ? 1 : 2; }
                 if (mat.texture >= 0) {
                     size_t ti = static_cast<size_t>(mat.texture);

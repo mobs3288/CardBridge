@@ -1811,23 +1811,28 @@ void unitTests() {
         s.materials[0].shader = "Shader Forge/main_opaque";
         CHECK(!exporter::HasCutout(s, s.materials[0]));
     });
-    test("accessory mats: the bake-marked (bakedLit) accessory mats keep the mat's diffuse, so MMD shows the accessory, not a black plate", [] {
+    test("bakedLit mats: neutral white diffuse and MMD-compensating ambient, not a zero diffuse (DanceXR two-tone hair)", [] {
         using namespace assemble;
-        // The accessory mats are hair mats, so the shader bake marks them bakedLit like the character's hair.
-        // Before the fix the exporter zeroed their diffuse and the accessory came out black in MMD; the accessory's
-        // baked texture (the DXBC produced it) shows when the diffuse is the bake's (1,1,1,w).
+        // BakeShaderTextures sets a baked material's diffuse to white and marks it bakedLit. The old look wrote
+        // diffuse (0,0,0) + ambient (1,1,1) for character hair, while accessory hair kept diffuse (1,1,1): in MMD
+        // both sum to the same unlit baked texture, but DanceXR (which multiplies the texture by diffuse) drew the
+        // base hair black and the accessory hair coloured - the gold/black two-tone hair. All bakedLit materials
+        // now use white diffuse plus ambient 101/255, which with MMD's 154/255 light sums to 1 in MikuMikuDance
+        // and shows the texture in PBR viewers.
         Scene s;
         SceneMaterial acc; acc.shader = "Shader Forge/main_hair_front"; acc.name = "cf_m_hair_f_19_00";
-        acc.bakedLit = true; acc.diffuse = {1, 1, 1, 1};   // what BakeShaderTextures sets for the accessory mats
+        acc.bakedLit = true; acc.diffuse = {1, 1, 1, 1};   // what BakeShaderTextures sets
         s.materials.push_back(acc);
         SceneMaterial hair; hair.shader = "Shader Forge/main_hair"; hair.name = "cf_m_hair_b_16_00";
         hair.bakedLit = true; hair.diffuse = {1, 1, 1, 1};
         s.materials.push_back(hair);
         const auto accLook = exporter::MmdMaterialLook(s, s.materials[0], false, exporter::kLiningNone, true);
-        CHECK(accLook.diffuse.x > 0.99f && accLook.diffuse.y > 0.99f && accLook.diffuse.z > 0.99f);
-        // A character hair mat keeps the designed (0,0,0,w): its shade lives in the baked texture, which MMD shows as-is.
         const auto hairLook = exporter::MmdMaterialLook(s, s.materials[1]);
-        CHECK(hairLook.diffuse.x < 0.01f && hairLook.diffuse.y < 0.01f && hairLook.diffuse.z < 0.01f);
+        for (const auto& look : {accLook, hairLook}) {
+            CHECK(look.diffuse.x > 0.99f && look.diffuse.y > 0.99f && look.diffuse.z > 0.99f);
+            CHECK(look.ambient.x > 0.39f && look.ambient.x < 0.40f);   // 1 - 154/255
+            CHECK(std::fabs(look.diffuse.x * (154.0f / 255.0f) + look.ambient.x - 1.0f) < 1e-4f);   // MMD unlit sum
+        }
         // A baked hair bake cannot hold the shader's normal/view-dependent strand highlight, so the PMX must
         // still give baked-lit hair its ring sphere. The old !mat.bakedLit guard made this branch unreachable.
         CHECK(accLook.sphere == 3 && accLook.sphereStrength > 0.0f);
@@ -2428,12 +2433,19 @@ void unitTests() {
         CHECK(IgnoresTextureAlpha(s, s.materials[0]));
         CHECK(exporter::MmdMaterialLook(s, s.materials[0]).diffuse.w > 0.999f);
     });
-    test("MMD look: a composited face paint stays blended, so the iris draws over the eye white", [] {
-        // The game draws the eye white and the iris as decals in one transparent queue with ZWrite off,
-        // the iris after the white. MMD only keeps that order when both are in its blended pass: an
-        // opaque eye white writes depth and cuts the iris/pupil wherever the eyeball curves in front.
+    test("MMD look: an opaque-texture eye white stays opaque, while alpha-masked face inks stay blended", [] {
+        // The game draws the eye white and the iris in one transparent queue with ZWrite off. Making the eye
+        // white transparent fixed MMD's depth cut, but put it in DanceXR's transparent pass, where the depth
+        // prepass dropped the white behind the iris and left the sclera black. Its texture is fully opaque, so
+        // it needs no transparent pass: keep it opaque (the iris is lifted in front at assembly) so it stays
+        // out of the transparent pass in DanceXR, and keep real alpha-masked face paints blended for MMD.
         using namespace assemble;
         Scene s;
+        SceneTexture opaque; opaque.width = 2; opaque.height = 2;
+        opaque.rgba.assign(16, 255);
+        s.textures.push_back(opaque);
+        SceneTexture masked = opaque; masked.rgba[3] = 0; masked.rgba[7] = 0;
+        s.textures.push_back(masked);
         SceneShader sh;
         sh.name = "Shader Forge/toon_eyew_lod0";
         sh.queue = 2901;      // the game's face-paint queue
@@ -2443,12 +2455,61 @@ void unitTests() {
         white.name = "cf_m_sirome_00";
         white.shader = sh.name;
         white.shaderIndex = 0;
+        white.texture = 0;
         s.materials.push_back(white);
-        CHECK(exporter::MmdMaterialLook(s, s.materials[0]).diffuse.w < 1.0f);   // blended like the iris
+        CHECK(exporter::MmdMaterialLook(s, s.materials[0]).diffuse.w > 0.999f);   // opaque: no transparent prepass in DanceXR
+        // An alpha-masked eye paint (eyeline/iris) stays in MMD's blended pass, so its cutout works and the
+        // iris draws over the eye white.
+        s.materials[0].name = "cf_m_eyeline_00_up";
+        s.materials[0].texture = 1;
+        s.materials[0].alpha = true;
+        s.materials[0].translucent = true;
+        CHECK(exporter::MmdMaterialLook(s, s.materials[0]).diffuse.w < 1.0f);
+        // Iris shader with an alpha texture also stays blended.
+        SceneMaterial iris;
+        iris.name = "cf_m_hitomi_00";
+        iris.shader = "Shader Forge/toon_eye_lod0";
+        iris.shaderIndex = 0;
+        iris.texture = 1;
+        s.materials.push_back(iris);
+        CHECK(exporter::MmdMaterialLook(s, s.materials[1]).diffuse.w < 1.0f);
         // An opaque-queue face paint keeps its solid alpha: only the game's composited ones blend.
         s.shaders[0].queue = 2000;
         s.shaders[0].zWrite = true;
+        s.materials[0].alpha = false;
+        s.materials[0].translucent = false;
         CHECK(exporter::MmdMaterialLook(s, s.materials[0]).diffuse.w > 0.999f);
+    });
+    test("iris identification and lift: only toon_eye* movers shift forward, eye white and decals stay put", [] {
+        using namespace assemble;
+        SceneMaterial iris; iris.shader = "Shader Forge/toon_eye_lod0";
+        SceneMaterial white; white.shader = "Shader Forge/toon_eyew_lod0";
+        SceneMaterial nose; nose.shader = "Shader Forge/toon_nose_lod0";
+        CHECK(IsFaceInkIris(iris));
+        CHECK(!IsFaceInkIris(white));
+        CHECK(!IsFaceInkIris(nose));
+        CHECK(IsFaceInkShader(iris.shader));
+        Scene s;
+        s.materials = {white, iris, nose};
+        s.bones.push_back(SceneBone{});
+        SceneMesh mesh;
+        mesh.name = "eyes";
+        for (int i = 0; i < 3; ++i) {
+            SceneVertex v;
+            v.pos = {0.0f, 0.0f, 0.0f};
+            v.normal = {0, 0, 1};
+            v.bone[0] = 0; v.weight[0] = 1.0f;
+            mesh.vertices.push_back(v);
+        }
+        SceneSubmesh sw; sw.material = 0; sw.indices = {0, 0, 0};
+        SceneSubmesh si; si.material = 1; si.indices = {1, 1, 1};
+        SceneSubmesh sn; sn.material = 2; sn.indices = {2, 2, 2};
+        mesh.submeshes = {sw, si, sn};
+        s.meshes.push_back(mesh);
+        LiftIrisOverEyeWhite(s);
+        CHECK(s.meshes[0].vertices[0].pos.z == 0.0f);    // eye white untouched
+        CHECK(s.meshes[0].vertices[1].pos.z > 0.001f);   // iris lifted along its normal
+        CHECK(s.meshes[0].vertices[2].pos.z == 0.0f);    // nose decal untouched
     });
     test("shader constants: separate constant buffers keep their values at colliding byte offsets", [] {
         namespace detail = exporter::detail;

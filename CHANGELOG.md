@@ -2,6 +2,13 @@
 
 All notable changes to CardBridge are documented here, following [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). CardBridge did not keep a changelog before 0.3.0; entries for earlier releases were reconstructed from the git history and the release notes that shipped with those releases, and are not expanded beyond what those show.
 
+## [0.18.31] - 2027-01-01
+
+### Fixed
+
+- **DanceXR no longer draws hair with black base layers and gold accessory layers (the two-tone hair of issue #10).** Baked-lit hair was exported with `diffuse = (0,0,0)` and `ambient = (1,1,1)`: MikuMikuDance adds the ambient so the baked texture covers the whole surface, but DanceXR's PBR material multiplies the texture by the diffuse, so every base hair material drew black while accessory hair (which kept a white diffuse) stayed coloured. All baked-lit materials now export a neutral white diffuse with ambient `101/255` (diffuse `1 * 154/255` + ambient = 1, preserving the unlit baked look in MMD) and the flat white toon ramp already used by face ink, so MMD's toon lookup cannot shade the bake twice; the accessory-hair special case is gone. Verified on the reporter's card (Tainaka Ritsu / `72623530_p2`): `hair.back`, `hair.side` and both front-hair accessories all carry white diffuse and the same white toon ramp; the plain MMD view renders the full hair colour.
+- **DanceXR no longer renders the eye area black around yellow irises.** 0.18.20 made the eye white blended (`diffuse alpha 0.99`) so MMD's opaque eye white would not depth-cut the iris. In DanceXR that puts the eye white in its transparent set, and the HD/RT transparent depth prepass keeps only the top layer (the iris disc), dropping the white underneath so the iris texture's transparent background shows the dark inside of the head. A face-ink material whose own texture is fully opaque (the eye white) now stays opaque in the PMX and leaves the transparent pass. To keep MMD's iris-over-eye-white order without transparency, `LiftIrisOverEyeWhite` moves the iris (`toon_eye*` only, never the eye white or lash/brow/nose decals) 2.5 mm along its normals at assembly so it tests in front of the eye white; per-bone rest frames are updated so `Reshape` keeps the lift. Unit tests cover the baked-lit material values, the opaque eye white / blended alpha-masked face paints, and the iris lift. Reported by KevinH0895.
+
 ## [0.18.30] - 2026-12-31
 
 ### Fixed
