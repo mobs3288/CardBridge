@@ -284,10 +284,11 @@ MmdLook MmdMaterialLook(const assemble::Scene& scene, const assemble::SceneMater
     // MaterialEditor can replace a face ink material's _MainTex with an embedded white mask (the card's
     // eyeline override is one). The game and our shader bake paint that mask with _Color at run time, but
     // the PMX has no run-time _Color: a white diffuse over a white mask drew the lashes white in MMD and
-    // in the viewer's "as exported" view. Move the ink colour into the PMX material and drop the ambient
-    // (ink is unlit). The diffuse is boosted by 255/154 because MMD multiplies it by its 154/255 light;
-    // without the boost a white sclera renders grey and an untextured black lash gains an ambient grey
-    // (the author's texels, not a flat grey approximation).
+    // in the viewer's "as exported" view. Move the ink colour into the PMX material and drop the toon
+    // ambient (ink is unlit), so the strokes keep the card's colour on both paths.
+    // The diffuse stays in [0,1] with the compensating ambient (colour * 101/255): MMD's 154/255 light plus
+    // that ambient shows the authored ink exactly, while DanceXR multiplies the texture by diffuse alone and
+    // showed the old boosted 255/154 diffuse (>1) as blown-out orange brows and clipped irises.
     if (assemble::IsFaceInkShader(mat.shader)) {
         float r = look.diffuse.x, g = look.diffuse.y, b = look.diffuse.z;
         if (mat.texture >= 0 && static_cast<size_t>(mat.texture) < scene.textures.size() &&
@@ -295,9 +296,8 @@ MmdLook MmdMaterialLook(const assemble::Scene& scene, const assemble::SceneMater
             for (const auto& pr : mat.props)
                 if (pr.first == "_Color") { r = pr.second.x; g = pr.second.y; b = pr.second.z; break; }
         }
-        constexpr float kMmdLightBoost = 255.0f / 154.0f;
-        look.diffuse = {r * kMmdLightBoost, g * kMmdLightBoost, b * kMmdLightBoost, look.diffuse.w};
-        look.ambient = {0.0f, 0.0f, 0.0f};
+        look.diffuse = {r, g, b, look.diffuse.w};
+        look.ambient = {r * kMmdBakedAmbient, g * kMmdBakedAmbient, b * kMmdBakedAmbient};
     }
     // The face skin is a white base mask in the card's MaterialEditor face texture; the game tints it with
     // the material's _Color (the body skin colour). The bake leaves that base white, so the MMD/PMX face was
@@ -345,14 +345,10 @@ MmdLook MmdMaterialLook(const assemble::Scene& scene, const assemble::SceneMater
     // transparent queue with ZWrite off, in queue order - the iris over the white. MMD keeps no such
     // order unless the materials are in its transparent pass: an OPAQUE eye white writes depth and cuts
     // the iris wherever the eyeball curves in front of it (the pupil lost its top half under the lid).
-    // A face-ink material the game composites therefore stays transparent, exactly like the iris.
-    // The exception is a face paint whose own texture is fully opaque (the eye white): it has no texture
-    // alpha to cut with, and keeping it out of the transparent pass avoids DanceXR's transparent depth
-    // prepass, which dropped the white layer behind the iris and left the sclera black. The iris sits a
-    // few millimetres in front of the eye white (Assembler's eye-ink pass), so MMD's opaque eye white no
-    // longer depth-cuts the iris.
-    const bool opaqueEyeWhite = opaqueTexture && mat.shader.find("toon_eyew") != std::string::npos;
-    const bool faceInkOverlay = assemble::IsFaceInkShader(mat.shader) && assemble::EffectiveRenderQueue(scene, mat) >= 2450 && !opaqueEyeWhite;
+    // A face-ink material the game composites therefore stays transparent, exactly like the iris, in MMD.
+    // (DanceXR still renders it opaque: an opaque-texture eye white keeps its name out of the transparent
+    // keyword below, so DanceXR keeps it in its opaque Eyes category and out of the transparent depth prepass.)
+    const bool faceInkOverlay = assemble::IsFaceInkShader(mat.shader) && assemble::EffectiveRenderQueue(scene, mat) >= 2450;
     const bool transparent = !ignoresAlpha && (mat.translucent || alphaCutout || (mat.alpha && !opaqueTexture && !alphaTestSolid) || faceInkOverlay);
     if (transparent) look.diffuse.w = 0.99f;  // an authored alpha texture or an alpha cutout needs the material below 1 so MikuMikuDance keeps it in its transparent pass
     look.drawFlags = mat.doubleSided || tooth ? 0x01 : 0x00;   // teeth: seen from inside a mouth, a single-sided mesh can face away from the camera
@@ -968,15 +964,23 @@ ExportResult ExportSceneImpl(const assemble::Scene& scene, const card::Card& car
             int sub = 0;
             for (const auto& sm : mesh.submeshes) {
                 const auto& mat = scene.materials[static_cast<size_t>(sm.material)];
-                pmx::Material pm;
-                pm.name = part.id + "/" + mesh.name + "#" + std::to_string(sub++);
-                pm.nameEn = pm.name;
-                pm.memo = "part=" + part.id + "; material=" + mat.name + "; shader=" + mat.shader;
                 const bool garment = static_cast<size_t>(sm.material) < garmentMaterials.size() && garmentMaterials[static_cast<size_t>(sm.material)] != 0;
                 const char liningCode = static_cast<size_t>(sm.material) < linings.size() ? linings[static_cast<size_t>(sm.material)] : kLiningNone;
                 if (LintLining() && (mesh.name.find("botacc") != std::string::npos || mesh.name.find("bota") != std::string::npos || mesh.name.find("o_bra_a") != std::string::npos))
                     std::fprintf(stderr, "emit mesh='%s' sub=%d sm.material=%d liningCode=%d\n", mesh.name.c_str(), sub - 1, sm.material, static_cast<int>(liningCode));
                 const MmdLook look = MmdMaterialLook(scene, mat, garment, liningCode, accessoryMats.count(sm.material) != 0);
+                pmx::Material pm;
+                pm.name = part.id + "/" + mesh.name + "#" + std::to_string(sub++);
+                // A blended, alpha-masked face paint (eyeline, brow, nose line, iris) needs DanceXR's
+                // transparent-only keyword in its material name: the "head/" part prefix and "eye" texture names
+                // otherwise place it in DanceXR's opaque Skin/Eyes category, which ignores the texture alpha and
+                // paints the whole decal rectangle (black eye sockets, thick brows, black nose). The opaque-texture
+                // eye white stays unrenamed so it stays in DanceXR's opaque pass. MMD/MMDX ignore material names.
+                const bool faceInkOpaqueTexture = mat.texture >= 0 && static_cast<size_t>(mat.texture) < scene.textures.size() &&
+                                                  assemble::TextureIsFullyOpaque(scene.textures[static_cast<size_t>(mat.texture)]);
+                if (FaceInkNeedsShadowName(mat, look.diffuse.w, faceInkOpaqueTexture)) pm.name += " shadow";
+                pm.nameEn = pm.name;
+                pm.memo = "part=" + part.id + "; material=" + mat.name + "; shader=" + mat.shader;
                 pm.diffuse = look.diffuse;
                 pm.ambient = look.ambient;
                 pm.specular = look.specular;

@@ -128,6 +128,18 @@ struct MmdLook {
 // `innerLayer` is a lining verdict from ColocatedLinings (kLiningNone..kLiningAmbiguous): kLiningOutward/kLiningInward are
 // written single-sided; an ambiguous verdict keeps the authored draw flags untouched.
 MmdLook MmdMaterialLook(const assemble::Scene& scene, const assemble::SceneMaterial& mat, bool outfitGarment = false, char innerLayer = kLiningNone, bool accessory = false);
+// DanceXR 2027 assigns a PMX material's category from name keywords before it looks at the texture alpha. A
+// material named after a body part ("head/") or an eye ("eyeline", "eye") lands in its opaque Skin/Eyes shader,
+// which ignores the alpha channel: the transparent background of the face paints (RGB 0, alpha 0) then paints as a
+// solid black eye socket, thick brow slab and black nose line. Alpha-masked face paints (eyeline, brow, nose line,
+// iris) need a keyword DanceXR reads as transparent ("shadow") in their material name so it uses its transparent
+// category shader and blends the texture alpha. An opaque-texture face paint (the eye white) has no alpha to cut
+// and stays unrenamed: DanceXR keeps it in its opaque Eyes category (out of the transparent prepass, which would
+// otherwise discard the lower transparent layer), while MMD still blends it (diffuse alpha 0.99) so the iris is
+// never depth-cut. MMD and MMDX do not read material names, so the hint is inert there.
+inline bool FaceInkNeedsShadowName(const assemble::SceneMaterial& mat, float exportedAlpha, bool textureFullyOpaque) {
+    return assemble::IsFaceInkShader(mat.shader) && exportedAlpha < 0.999f && !textureFullyOpaque;
+}
 // A material the game draws SOLID even though its shader is an alpha-test family: its texture alpha is a
 // baked tint (no texel the mesh covers is discarded), not translucency. Shared by the PMX writer and the
 // viewer so both read the same material semantics instead of re-deriving them from the texture.

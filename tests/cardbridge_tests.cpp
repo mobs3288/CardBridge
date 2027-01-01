@@ -1884,13 +1884,16 @@ void unitTests() {
         CHECK(look.diffuse.x < 1e-5f && look.diffuse.y < 1e-5f && look.diffuse.z < 1e-5f);
         CHECK(look.ambient.x < 1e-5f && look.ambient.y < 1e-5f && look.ambient.z < 1e-5f);
         // An already tinted texture (the normal face path) must not be coloured a second time. Its diffuse
-        // carries the 255/154 boost that cancels MMD's light, and ambient stays black so an untextured
-        // black lash cannot gain a grey ambient wash.
+        // stays in [0,1] and its ambient carries colour * 101/255 so MMD's 154/255 light sums to the authored
+        // colour, while DanceXR (texture * diffuse) does not overbrighten the ink.
         for (size_t i = 0; i < s.textures[0].rgba.size(); i += 4)
             if (s.textures[0].rgba[i + 3] >= 128) { s.textures[0].rgba[i] = 0; s.textures[0].rgba[i + 1] = 0; s.textures[0].rgba[i + 2] = 0; }
         look = exporter::MmdMaterialLook(s, s.materials[0]);
-        CHECK(look.diffuse.x > 1.5f && look.diffuse.y > 1.5f && look.diffuse.z > 1.5f);
-        CHECK(look.ambient.x < 1e-5f && look.ambient.y < 1e-5f && look.ambient.z < 1e-5f);
+        CHECK(look.diffuse.x > 0.99f && look.diffuse.x <= 1.0f);
+        CHECK(look.diffuse.y > 0.99f && look.diffuse.y <= 1.0f);
+        CHECK(look.diffuse.z > 0.99f && look.diffuse.z <= 1.0f);
+        CHECK(std::fabs(look.ambient.x - (1.0f - 154.0f / 255.0f)) < 1e-4f);
+        CHECK(std::fabs(look.diffuse.x * (154.0f / 255.0f) + look.ambient.x - 1.0f) < 1e-4f);   // MMD unlit sum
     });
     test("face ink: only the lash, brow and nose are decals; the eye white stays opaque under them", [] {
         using namespace assemble;
@@ -2433,12 +2436,13 @@ void unitTests() {
         CHECK(IgnoresTextureAlpha(s, s.materials[0]));
         CHECK(exporter::MmdMaterialLook(s, s.materials[0]).diffuse.w > 0.999f);
     });
-    test("MMD look: an opaque-texture eye white stays opaque, while alpha-masked face inks stay blended", [] {
-        // The game draws the eye white and the iris in one transparent queue with ZWrite off. Making the eye
-        // white transparent fixed MMD's depth cut, but put it in DanceXR's transparent pass, where the depth
-        // prepass dropped the white behind the iris and left the sclera black. Its texture is fully opaque, so
-        // it needs no transparent pass: keep it opaque (the iris is lifted in front at assembly) so it stays
-        // out of the transparent pass in DanceXR, and keep real alpha-masked face paints blended for MMD.
+    test("MMD look: every face paint stays blended, so the iris draws over the eye white", [] {
+        // The game draws the eye white and the iris in one transparent queue with ZWrite off, in order - the
+        // iris over the white. MMD needs the same: an opaque eye white writes depth and depth-cuts the iris
+        // wherever the eyeball curves in front of it. All face paints therefore keep diffuse alpha 0.99 in
+        // the PMX; DanceXR is handled separately by keeping the opaque-texture eye white out of the
+        // transparent-name hint, so it stays in DanceXR's opaque Eyes category (no transparent depth prepass
+        // dropping the white behind the iris).
         using namespace assemble;
         Scene s;
         SceneTexture opaque; opaque.width = 2; opaque.height = 2;
@@ -2457,15 +2461,18 @@ void unitTests() {
         white.shaderIndex = 0;
         white.texture = 0;
         s.materials.push_back(white);
-        CHECK(exporter::MmdMaterialLook(s, s.materials[0]).diffuse.w > 0.999f);   // opaque: no transparent prepass in DanceXR
-        // An alpha-masked eye paint (eyeline/iris) stays in MMD's blended pass, so its cutout works and the
-        // iris draws over the eye white.
+        // Opaque-texture eye white: blended in MMD (no iris depth cut), and the DanceXR hint excludes it.
+        CHECK(exporter::MmdMaterialLook(s, s.materials[0]).diffuse.w < 1.0f);
+        CHECK(!exporter::FaceInkNeedsShadowName(s.materials[0], 0.99f, true));
+        // An alpha-masked eye paint (eyeline/iris) stays in MMD's blended pass, so its cutout works, and it
+        // carries the DanceXR transparent-name hint (its texture is not fully opaque).
         s.materials[0].name = "cf_m_eyeline_00_up";
         s.materials[0].texture = 1;
         s.materials[0].alpha = true;
         s.materials[0].translucent = true;
         CHECK(exporter::MmdMaterialLook(s, s.materials[0]).diffuse.w < 1.0f);
-        // Iris shader with an alpha texture also stays blended.
+        CHECK(exporter::FaceInkNeedsShadowName(s.materials[0], 0.99f, false));
+        // Iris shader with an alpha texture also stays blended and needs the name hint.
         SceneMaterial iris;
         iris.name = "cf_m_hitomi_00";
         iris.shader = "Shader Forge/toon_eye_lod0";
@@ -2473,43 +2480,41 @@ void unitTests() {
         iris.texture = 1;
         s.materials.push_back(iris);
         CHECK(exporter::MmdMaterialLook(s, s.materials[1]).diffuse.w < 1.0f);
+        CHECK(exporter::FaceInkNeedsShadowName(s.materials[1], 0.99f, false));
         // An opaque-queue face paint keeps its solid alpha: only the game's composited ones blend.
         s.shaders[0].queue = 2000;
         s.shaders[0].zWrite = true;
         s.materials[0].alpha = false;
         s.materials[0].translucent = false;
         CHECK(exporter::MmdMaterialLook(s, s.materials[0]).diffuse.w > 0.999f);
+        CHECK(!exporter::FaceInkNeedsShadowName(s.materials[0], 1.0f, false));
     });
-    test("iris identification and lift: only toon_eye* movers shift forward, eye white and decals stay put", [] {
+    test("DanceXR transparent-name hint: blended alpha-masked face ink gets the shadow keyword, opaque paints and body materials do not", [] {
         using namespace assemble;
-        SceneMaterial iris; iris.shader = "Shader Forge/toon_eye_lod0";
-        SceneMaterial white; white.shader = "Shader Forge/toon_eyew_lod0";
-        SceneMaterial nose; nose.shader = "Shader Forge/toon_nose_lod0";
-        CHECK(IsFaceInkIris(iris));
-        CHECK(!IsFaceInkIris(white));
-        CHECK(!IsFaceInkIris(nose));
-        CHECK(IsFaceInkShader(iris.shader));
-        Scene s;
-        s.materials = {white, iris, nose};
-        s.bones.push_back(SceneBone{});
-        SceneMesh mesh;
-        mesh.name = "eyes";
-        for (int i = 0; i < 3; ++i) {
-            SceneVertex v;
-            v.pos = {0.0f, 0.0f, 0.0f};
-            v.normal = {0, 0, 1};
-            v.bone[0] = 0; v.weight[0] = 1.0f;
-            mesh.vertices.push_back(v);
-        }
-        SceneSubmesh sw; sw.material = 0; sw.indices = {0, 0, 0};
-        SceneSubmesh si; si.material = 1; si.indices = {1, 1, 1};
-        SceneSubmesh sn; sn.material = 2; sn.indices = {2, 2, 2};
-        mesh.submeshes = {sw, si, sn};
-        s.meshes.push_back(mesh);
-        LiftIrisOverEyeWhite(s);
-        CHECK(s.meshes[0].vertices[0].pos.z == 0.0f);    // eye white untouched
-        CHECK(s.meshes[0].vertices[1].pos.z > 0.001f);   // iris lifted along its normal
-        CHECK(s.meshes[0].vertices[2].pos.z == 0.0f);    // nose decal untouched
+        SceneMaterial eyeline; eyeline.name = "cf_m_eyeline_00_up"; eyeline.shader = "Shader Forge/toon_eyew_lod0";
+        SceneMaterial iris; iris.name = "cf_m_hitomi_00"; iris.shader = "Shader Forge/toon_eye_lod0";
+        SceneMaterial nose; nose.name = "cf_m_noseline_00"; nose.shader = "Shader Forge/toon_nose_lod0";
+        SceneMaterial brow; brow.name = "cf_m_mayuge_00"; brow.shader = "Shader Forge/toon_eyew_lod0";
+        SceneMaterial eyeWhite; eyeWhite.name = "cf_m_sirome_00"; eyeWhite.shader = "Shader Forge/toon_eyew_lod0";
+        SceneMaterial hair; hair.name = "cf_m_hair_b_16_00"; hair.shader = "Shader Forge/main_hair";
+        SceneMaterial skin; skin.name = "cf_m_face_00"; skin.shader = "Shader Forge/main_skin";
+        // DanceXR ignores texture alpha for its name-derived Skin/Eyes categories: every blended,
+        // alpha-masked face paint must carry the transparent keyword so the decal is blended, not painted
+        // as a black slab.
+        CHECK(exporter::FaceInkNeedsShadowName(eyeline, 0.99f, false));
+        CHECK(exporter::FaceInkNeedsShadowName(iris, 0.99f, false));
+        CHECK(exporter::FaceInkNeedsShadowName(nose, 0.99f, false));
+        CHECK(exporter::FaceInkNeedsShadowName(brow, 0.99f, false));
+        // The opaque-texture eye white stays unrenamed in DanceXR's opaque Eyes category even though MMD
+        // blends it (diffuse alpha 0.99): no transparent prepass, no dropped sclera.
+        CHECK(!exporter::FaceInkNeedsShadowName(eyeWhite, 0.99f, true));
+        // A genuinely alpha-masked eye white is still a blended face paint that needs the hint.
+        CHECK(exporter::FaceInkNeedsShadowName(eyeWhite, 0.99f, false));
+        // Not blended (alpha 1): no hint needed.
+        CHECK(!exporter::FaceInkNeedsShadowName(eyeWhite, 1.0f, false));
+        // Non-face-ink materials are not renamed (hair/skin fill their own categories correctly).
+        CHECK(!exporter::FaceInkNeedsShadowName(hair, 0.99f, false));
+        CHECK(!exporter::FaceInkNeedsShadowName(skin, 0.99f, false));
     });
     test("shader constants: separate constant buffers keep their values at colliding byte offsets", [] {
         namespace detail = exporter::detail;

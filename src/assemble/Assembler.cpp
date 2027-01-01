@@ -3044,41 +3044,6 @@ static void GraftLayerScene(Scene& dst, Scene src, const std::vector<std::string
     }
 }
 
-void LiftIrisOverEyeWhite(Scene& scene) {
-    constexpr float kIrisLift = 0.0025f;   // scene metres
-    for (auto& mesh : scene.meshes) {
-        if (mesh.vertices.empty() || mesh.submeshes.empty()) continue;
-        std::vector<char> iris(mesh.vertices.size(), 0), other(mesh.vertices.size(), 0);
-        bool anyIris = false;
-        for (const auto& sub : mesh.submeshes) {
-            if (sub.material < 0 || static_cast<size_t>(sub.material) >= scene.materials.size()) continue;
-            const bool isIris = IsFaceInkIris(scene.materials[static_cast<size_t>(sub.material)]);
-            if (isIris) anyIris = true;
-            for (uint32_t vi : sub.indices) {
-                if (vi >= mesh.vertices.size()) continue;
-                (isIris ? iris : other)[vi] = 1;
-            }
-        }
-        if (!anyIris) continue;
-        for (size_t vi = 0; vi < mesh.vertices.size(); ++vi) {
-            if (!iris[vi] || other[vi]) continue;
-            auto& v = mesh.vertices[vi];
-            const float len = std::sqrt(v.normal.x * v.normal.x + v.normal.y * v.normal.y + v.normal.z * v.normal.z);
-            if (len < 1e-6f) continue;
-            const float k = kIrisLift / len;
-            const Vec3 delta{v.normal.x * k, v.normal.y * k, v.normal.z * k};
-            v.pos = v.pos + delta;
-            // Keep the per-bone rest frames in sync so a later Reshape reproduces the lifted rest position.
-            for (int b = 0; b < 4; ++b) {
-                if (v.weight[b] <= 0.0f) continue;
-                const int bi = v.bone[b];
-                if (bi < 0 || static_cast<size_t>(bi) >= scene.bones.size()) continue;
-                v.local[b] = v.local[b] + inverse(scene.bones[static_cast<size_t>(bi)].world).dir(delta);
-            }
-        }
-    }
-}
-
 Scene Assemble(const card::Card& card, resolve::Resolver& resolver, const AssembleOptions& opt) {
     Scene scene;
     scene.name = card.displayName();
@@ -5505,13 +5470,6 @@ Scene Assemble(const card::Card& card, resolve::Resolver& resolver, const Assemb
                 break;
             }
     }
-    // The eye white is exported opaque (a fully opaque face-ink texture does not need MMD's transparent pass and
-    // stays out of DanceXR's transparent depth prepass, which otherwise dropped the white layer behind the iris).
-    // The iris shares the eye bone with the white but its curved surface sits a fraction of a millimetre behind
-    // the eyeball in places: without the transparent pass an opaque eye white would depth-cut it in MMD. Lift the
-    // iris (toon_eye* only - never the eye white or the lash/brow/nose decals) a couple of millimetres along its
-    // normals so it always tests in front of the white.
-    LiftIrisOverEyeWhite(scene);
     // A mod head can ship an eyeline mesh whose V axis is flipped relative to the base-game eyeline
     // texture it reuses: the lash then samples the transparent half of the texture and disappears. If the
     // mesh's own UVs find no ink but the vertically mirrored UVs do, bind a V-flipped copy of the texture
