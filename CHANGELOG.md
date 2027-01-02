@@ -2,6 +2,12 @@
 
 All notable changes to CardBridge are documented here, following [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). CardBridge did not keep a changelog before 0.3.0; entries for earlier releases were reconstructed from the git history and the release notes that shipped with those releases, and are not expanded beyond what those show.
 
+## [0.18.33] - 2027-01-02
+
+### Fixed
+
+- **An empty-baked hair material with no authored texture is now hidden instead of drawn as a flat grey plate (the grey fringe streak in the viewer and exported PMX).** A card's MaterialEditor alpha mask can cut every texel of one hair mesh (KK_402712's COM3D2 fringe `Hair_F193-HairF`), so the UV-flat shader bake correctly produces nothing for it. The 0.18.9 modded-hair-shader fallback kept every hair-like empty bake on the plain path, but this material has no `_MainTex` to keep (the strand colour lives only in the shader's `_ColorMask`), so the plain viewer, baked previews and PMX painted its raw diffuse colour as a flat grey-blue streak across the bangs. `EmptyBakeKeepsAuthoredTexture` now keeps a hair-like empty bake only when it has a real authored texture to draw through the plain path; an untextured empty bake is hidden everywhere like any other surface whose shader drew nothing. Verified on KK_402712 (`gpu_plain.png`, `gpu_view.png`, `_head.png`, `_preview.png`, `_shaded.png` and the PMX): the grey streak is gone and the hair matches the card. Regression-checked issue #10 Tainaka Ritsu (face-ink ` shadow` names/alpha, hair diffuse/ambient, blink), Red Rose face tone matching, KK_320674 flat skin, KK_404600 hair on head, Kafka ZZZ hidden-all-outfit anatomy, Tohsaka Rin underwear states and KK_404334 software Lit iris. Unit test added.
+
 ## [0.18.32] - 2027-01-02
 
 ### Fixed

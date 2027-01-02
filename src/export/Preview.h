@@ -111,6 +111,15 @@ void BakeShaderTextures(assemble::Scene& scene, int maxSize = 1024, bool lit = t
                         const std::function<void(const std::string&)>& progress = {}, bool grade = false, bool toon = false,
                         const std::function<bool()>& cancelled = {}, int supersample = 1, bool islandPadding = false);
 
+// True when an empty shader bake should keep a material's authored texture on the plain path instead of
+// hiding the surface: a hair-like material (name, shader or texture says hair) that actually has an
+// authored texture to keep. Modded hair shaders (xukmi/HairFrontPlus and friends) can discard every
+// fragment in the UV-flat bake while the game draws their authored hair texture. A hair-like material
+// with no texture has nothing to keep - drawing it through the plain path would paint its raw diffuse
+// colour as a flat plate/streak - so an empty bake hides it like any other surface whose shader drew
+// nothing (e.g. the card's MaterialEditor alpha mask cuts every texel of that mesh). Exposed for tests.
+bool EmptyBakeKeepsAuthoredTexture(const assemble::Scene& scene, const assemble::SceneMaterial& mat);
+
 // Runs every pending Scene::createJobs: the game's "create" materials (eye iris and white, face and body skin) drawn over one quad
 // into their placeholder textures. Called once, at the end of assembly.
 void RunCreateJobs(assemble::Scene& scene);

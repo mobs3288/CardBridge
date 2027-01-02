@@ -1950,6 +1950,57 @@ void unitTests() {
         for (size_t i = 0; i < 8; ++i) tiny[i] = 1;
         CHECK(!BakeLostColour(black, tiny, src));
     });
+    test("an empty-baked hair material with no authored texture is hidden, not drawn as a flat plate", [] {
+        using namespace assemble;
+        // Card's MaterialEditor alpha mask can cut every texel of one fringe mesh, so the UV-flat shader bake
+        // returns nothing (correct: the game draws nothing for that mesh). A hair-like material with an
+        // authored texture may keep it through the plain path (modded hair shaders like xukmi/HairFrontPlus
+        // empty-bake in the emulator while the game draws their texture); without a texture there is nothing
+        // to keep and the plain path would paint the raw diffuse colour as a flat streak over the head.
+        Scene s;
+        SceneTexture mask; mask.name = "hair-alpha-mask"; mask.width = 4; mask.height = 4;
+        mask.rgba.assign(static_cast<size_t>(4 * 4 * 4), 0);   // alpha 0 across the mesh's UVs
+        s.textures.push_back(mask);
+        SceneTexture strands; strands.name = "pink_hair_strands"; strands.width = 4; strands.height = 4;
+        strands.rgba.assign(static_cast<size_t>(4 * 4 * 4), 255);
+        const int strandTex = static_cast<int>(s.textures.size());
+        s.textures.push_back(strands);
+
+        // Hair material whose only texture binding is an _AlphaMask: no MainTex -> nothing to keep.
+        SceneMaterial untextured;
+        untextured.name = "Hair_F193-HairF";
+        untextured.shader = "Shader Forge/main_hair_front";
+        untextured.texture = -1;
+        untextured.diffuse = {0.46f, 0.49f, 0.50f, 1.0f};
+        SceneTexBinding alphaMask;
+        alphaMask.name = "_AlphaMask";
+        alphaMask.texture = 0;
+        untextured.texProps.push_back(alphaMask);
+        CHECK(!exporter::EmptyBakeKeepsAuthoredTexture(s, untextured));
+
+        // The same hair material with an authored texture keeps it (the modded-hair-shader fallback).
+        SceneMaterial textured = untextured;
+        textured.texture = strandTex;
+        SceneTexBinding mainTex;
+        mainTex.name = "_MainTex";
+        mainTex.texture = strandTex;
+        textured.texProps.push_back(mainTex);
+        CHECK(exporter::EmptyBakeKeepsAuthoredTexture(s, textured));
+
+        // Named for its texture rather than its shader/name: still hair-like when a texture is present.
+        SceneMaterial byTexture = textured;
+        byTexture.name = "acc_mesh";
+        byTexture.shader = "Shader Forge/main_opaque";
+        CHECK(exporter::EmptyBakeKeepsAuthoredTexture(s, byTexture));
+        byTexture.name = "garment";   // non-hair material never takes the hair fallback
+        byTexture.texture = -1;
+        CHECK(!exporter::EmptyBakeKeepsAuthoredTexture(s, byTexture));
+        SceneMaterial hairNoTex = byTexture;
+        hairNoTex.name = "acc_hair_front";
+        hairNoTex.shader = "xukmi/HairFrontPlus";
+        hairNoTex.texture = -1;
+        CHECK(!exporter::EmptyBakeKeepsAuthoredTexture(s, hairNoTex));   // hair-like without texture: hide
+    });
     test("main_alpha cutout over a fully opaque atlas stays opaque in the PMX (no baked alpha holes)", [] {
         using namespace assemble;
         Scene s;

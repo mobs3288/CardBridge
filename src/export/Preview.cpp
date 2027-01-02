@@ -1497,6 +1497,23 @@ void PadIslandsByOwner(std::vector<float>& img, std::vector<uint8_t>& cov,
 }
 } // namespace
 
+bool EmptyBakeKeepsAuthoredTexture(const assemble::Scene& scene, const assemble::SceneMaterial& mat) {
+    // Keeping "the authored texture" only makes sense when the material has one: the plain path samples
+    // SceneMaterial::texture. Hair materials usually carry no MainTex (their strand colour lives in the
+    // shader's _ColorMask/_DetailMask), so an empty bake on an untextured hair material must not funnel
+    // it into the plain path: that draws a flat diffuse-coloured plate over the head (the grey fringe).
+    if (mat.texture < 0 || static_cast<size_t>(mat.texture) >= scene.textures.size()) return false;
+    const assemble::SceneTexture& tex = scene.textures[static_cast<size_t>(mat.texture)];
+    if (tex.width <= 0 || tex.height <= 0 || tex.rgba.empty()) return false;
+    auto lower = [](std::string s) {
+        for (char& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        return s;
+    };
+    return lower(mat.name).find("hair") != std::string::npos ||
+           lower(mat.shader).find("hair") != std::string::npos ||
+           lower(tex.name).find("hair") != std::string::npos;
+}
+
 void BakeShaderTextures(assemble::Scene& scene, int maxSize, bool lit, std::string* report,
                         const std::function<void(const std::string&)>& progress, bool grade, bool toon,
                         const std::function<bool()>& cancelled, int supersample, bool islandPadding) {
@@ -1830,17 +1847,11 @@ void BakeShaderTextures(assemble::Scene& scene, int maxSize, bool lit, std::stri
                 // A modded hair shader (xukmi/HairFrontPlus and friends) can discard every fragment in the
                 // UV-flat bake while the game draws the authored hair texture. Hiding the material here made
                 // whole twin-tails and fringes disappear from both the viewer and the PMX. Keep the authored
-                // texture and draw the material through the plain path; a crest that genuinely paints nothing
-                // still gets hidden below.
-                auto lower = [](std::string s) {
-                    for (char& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-                    return s;
-                };
-                const bool hairLike = lower(mat.name).find("hair") != std::string::npos ||
-                                      lower(mat.shader).find("hair") != std::string::npos ||
-                                      (mat.texture >= 0 && static_cast<size_t>(mat.texture) < scene.textures.size() &&
-                                       lower(scene.textures[static_cast<size_t>(mat.texture)].name).find("hair") != std::string::npos);
-                if (hairLike) {
+                // texture and draw the material through the plain path - but only when it actually has one:
+                // a hair-like material with no texture (e.g. the card's MaterialEditor alpha mask cuts every
+                // texel of one fringe mesh) would otherwise be drawn as a flat diffuse-coloured plate in the
+                // viewer and the PMX. Such a material paints nothing in the game and is hidden below.
+                if (EmptyBakeKeepsAuthoredTexture(scene, mat)) {
                     scene.warn("", "material '" + mat.name + "' baked empty through its modded hair shader; keeping its authored texture");
                     mat.shaderIndex = -1;   // the modded shader draws nothing here; the plain texture path draws the hair
                     mat.bakedLit = false;
