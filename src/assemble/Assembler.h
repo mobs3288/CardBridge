@@ -181,6 +181,14 @@ int BindFlatSkinRamp(Scene& scene);
 // Returns true when a mask copy was added and bound.
 bool ClearMaterialEditorFaceDetailHighlight(Scene& scene, SceneMaterial& mat);
 
+// The face's _LineMask slot is the game's Face Overlay (special expression) mask, bound from the face-detail row
+// ChaFileFace.detailId selects (category 400; id 0 = none, detailPower = strength). A MaterialEditor _LineMask image
+// saved on a face material is that overlay's mask, not a skin line mask: while the card's overlay is off (detailId 0
+// or zero strength) the game clears the slot, so the saved image must not paint an always-on shadow across the face.
+// Clears the _LineMask binding (shader default black = no overlay) on every face skin material when overlayActive is
+// false. Returns the number of bindings cleared.
+int GateFaceOverlayLineMask(Scene& scene, bool overlayActive);
+
 // Centres each iris quad's texture on the visible white of its eye. The hitomi mesh (cf_Ohitomi_L02/R02) and the eye
 // white are separate pieces: a mod head that reuses the stock iris quad can place its sclera islands (face atlas or a
 // separate cf_Ohitomi_L/R renderer) higher than the quad's raw UV centre, so the pupil sits at the bottom of the eye.

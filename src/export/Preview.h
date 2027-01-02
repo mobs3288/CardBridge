@@ -126,8 +126,10 @@ void RunCreateJobs(assemble::Scene& scene);
 
 // The hidden flags the renderers take (ViewOptions::hiddenParts), from the part checkboxes `hidden` (1 = unticked, one per scene part).
 // A body (or bra) triangle a garment's mask hides is kept as an "under piece" part (ScenePart::underPiece): a piece is drawn (flag 2)
-// when the part it was cut from is shown and either the "Nude body" part (ScenePart::nudeSwitch) is ticked or none of the garments over
-// it is; a garment the game hides itself ("" in coveredBy) keeps covering. Every other part keeps its own flag.
+// when the part it was cut from is shown and none of the garments over it is (a garment the game hides itself ("" in coveredBy)
+// keeps covering; a covering garment painted translucent lets it show through). The Nude body part (ScenePart::nudeSwitch) does not
+// force a still-covered piece on: skin or hidden underwear drawn in front of a visible garment pokes through it; removing the covering
+// garment reveals the piece exactly as the game does. Every other part keeps its own flag.
 std::vector<char> EffectiveHiddenParts(const assemble::Scene& scene, const std::vector<char>& hidden);
 
 // Makes the exported PMX start exactly the way the viewer shows the checkboxes:

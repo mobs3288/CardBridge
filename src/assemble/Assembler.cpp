@@ -2671,6 +2671,21 @@ bool MatchFaceSkinToneToBody(std::vector<uint8_t>& rgba, int w, int h, const Vec
     return true;
 }
 
+int GateFaceOverlayLineMask(Scene& scene, bool overlayActive) {
+    if (overlayActive) return 0;
+    int cleared = 0;
+    for (auto& m : scene.materials) {
+        if (!IsFaceSkinMaterial(m) || m.name.find("create") != std::string::npos) continue;
+        if (m.shader.find("skin") == std::string::npos && m.shader.find("Skin") == std::string::npos) continue;
+        for (auto& tb : m.texProps) {
+            if (tb.name != "_LineMask" || tb.texture < 0) continue;
+            tb.texture = -1;   // main_skin's default _LineMask is black: no overlay shadow
+            ++cleared;
+        }
+    }
+    return cleared;
+}
+
 int BindFlatSkinRamp(Scene& scene) {
     int whiteRamp = -1;
     for (auto& m : scene.materials) {
@@ -5290,6 +5305,13 @@ Scene Assemble(const card::Card& card, resolve::Resolver& resolver, const Assemb
             m.texture = ni;
             for (auto& tb : m.texProps) if (tb.name == "_MainTex") tb.texture = ni;
         }
+    }
+    {   // The face's _LineMask is the Face Overlay (special expression) mask selected by ChaFileFace.detailId and
+        // scaled by detailPower. With the overlay off (id 0 = none, or zero strength) the game leaves the slot empty;
+        // a MaterialEditor _LineMask image stored on the face material must not render as a permanent face shadow.
+        const int64_t faceOverlayId = card.face.at("detailId").asInt(0);
+        const float faceOverlayStrength = card.face.at("detailPower").asFloat(0.0);
+        GateFaceOverlayLineMask(scene, faceOverlayId != 0 && faceOverlayStrength > 0.001f);
     }
     {   // Skin is flat-lit together in the game-shader view too: the main_skin shade step turns the body's grazing-angle
         // normals (the neck under the jaw, the silhouette of the limbs) into the saturated skin-subcolour tan while the

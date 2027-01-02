@@ -1085,6 +1085,40 @@ void unitTests() {
             CHECK(s2.textures.size() == 1 && clean.texProps[0].texture == 0);
         }
     });
+    test("face overlay LineMask: gate clears a stored face shadow when the card's Face Overlay is off", [] {
+        using namespace assemble;
+        Scene s;
+        auto addMat = [](Scene& sc, const char* name, const char* shader, int lineMaskTex) {
+            SceneMaterial m;
+            m.name = name; m.shader = shader;
+            if (lineMaskTex != -2) { SceneTexBinding tb; tb.name = "_LineMask"; tb.texture = lineMaskTex; m.texProps.push_back(tb); }
+            sc.materials.push_back(m);
+            return static_cast<int>(sc.materials.size()) - 1;
+        };
+        const int face = addMat(s, "cf_m_face_00", "Shader Forge/main_skin", 3);
+        const int faceKks = addMat(s, "cm_m_face_00", "Koikano/main_skin", 3);
+        const int faceEmpty = addMat(s, "cf_m_face_00", "Shader Forge/main_skin", -1);   // already unbound: not counted
+        const int body = addMat(s, "cf_m_body", "Shader Forge/main_skin", 3);
+        const int create = addMat(s, "cf_m_face_create", "Shader Forge/main_skin", 3);
+        const int ink = addMat(s, "cf_m_face_00", "Shader Forge/toon_eye_lod0", 3);       // not a skin material, untouched too
+        auto lineMaskOf = [](const Scene& sc, int mi) {
+            for (const auto& tb : sc.materials[static_cast<size_t>(mi)].texProps) if (tb.name == "_LineMask") return tb.texture;
+            return -99;
+        };
+        // Face Overlay off (detailId 0 / zero strength): every face skin material's _LineMask binding is cleared,
+        // while the body, the create material and non-skin materials keep theirs.
+        CHECK(GateFaceOverlayLineMask(s, false) == 2);
+        CHECK(lineMaskOf(s, face) == -1 && lineMaskOf(s, faceKks) == -1 && lineMaskOf(s, faceEmpty) == -1);
+        CHECK(lineMaskOf(s, body) == 3 && lineMaskOf(s, create) == 3 && lineMaskOf(s, ink) == 3);
+        CHECK(GateFaceOverlayLineMask(s, false) == 0);   // idempotent: nothing left to clear
+        // Face Overlay on: the authored face mask is kept for every face material.
+        Scene on;
+        const int onFace = addMat(on, "cf_m_face_00", "Shader Forge/main_skin", 3);
+        const int onFaceKks = addMat(on, "cm_m_face_00", "Koikano/main_skin", 3);
+        const int onBody = addMat(on, "cf_m_body", "Shader Forge/main_skin", 3);
+        CHECK(GateFaceOverlayLineMask(on, true) == 0);
+        CHECK(lineMaskOf(on, onFace) == 3 && lineMaskOf(on, onFaceKks) == 3 && lineMaskOf(on, onBody) == 3);
+    });
     test("iris centering: eye-white target and manual offsets shift the iris/highlight ST", [] {
         using namespace assemble;
         auto makeScene = [](float whiteCenterY, Scene& s) {
@@ -3708,33 +3742,45 @@ void unitTests() {
         try { pmx::WritePmx(m); } catch (const FormatError&) { threw = true; }
         CHECK(threw);
     });
-    test("nude body: under pieces show when their garments are off or the nude box is ticked", [] {
+    test("nude body: under pieces show only when their covering garment is off, never through the worn garment", [] {
         using namespace assemble;
         Scene sc;
         auto add = [&](const std::string& id, bool visible = true) { ScenePart p; p.id = id; p.visibleInPreview = visible; sc.parts.push_back(p); return sc.parts.size() - 1; };
-        size_t body = add("body"), top = add("top"), bra = add("bra"), hiddenByGame = add("hid", false);
+        size_t body = add("body"), top = add("top"), bra = add("bra"), inner = add("inner"), hiddenByGame = add("hid", false);
+        (void)body; (void)inner;
         size_t pTop = add("body.under.top", false), pBoth = add("body.under.bra+top", false), pGame = add("body.under.always", false);
         sc.parts[pTop].underPiece = true; sc.parts[pTop].underOf = "body"; sc.parts[pTop].coveredBy = {"top"};
         sc.parts[pBoth].underPiece = true; sc.parts[pBoth].underOf = "body"; sc.parts[pBoth].coveredBy = {"bra", "top"};
         sc.parts[pGame].underPiece = true; sc.parts[pGame].underOf = "body"; sc.parts[pGame].coveredBy = {""};
+        size_t pBraUnder = add("bra.under.top", false);   // a clothing layer hidden by another garment, not skin
+        sc.parts[pBraUnder].underPiece = true; sc.parts[pBraUnder].underOf = "bra"; sc.parts[pBraUnder].coveredBy = {"top"};
+        size_t pInnerUnder = add("inner.under.top", false);
+        sc.parts[pInnerUnder].underPiece = true; sc.parts[pInnerUnder].underOf = "inner"; sc.parts[pInnerUnder].coveredBy = {"top"};
         size_t nude = add("nude");
         sc.parts[nude].nudeSwitch = true;
         (void)hiddenByGame;
         std::vector<char> hidden(sc.parts.size(), 0);
         hidden[nude] = 1;
         auto eff = exporter::EffectiveHiddenParts(sc, hidden);
-        CHECK(eff[pTop] == 1 && eff[pBoth] == 1 && eff[pGame] == 1);   // everything dressed: no skin
+        CHECK(eff[pTop] == 1 && eff[pBoth] == 1 && eff[pGame] == 1 && eff[pBraUnder] == 1 && eff[pInnerUnder] == 1);   // everything dressed: no skin
         hidden[top] = 1;
         eff = exporter::EffectiveHiddenParts(sc, hidden);
         CHECK(eff[pTop] == 2 && eff[pBoth] == 1 && eff[pGame] == 1);   // top off: the skin only it covers; the bra still covers its part
+        CHECK(eff[pBraUnder] == 2 && eff[pInnerUnder] == 2);           // top off: the clothing layers it hid come back too
         hidden[bra] = 1;
         eff = exporter::EffectiveHiddenParts(sc, hidden);
         CHECK(eff[pTop] == 2 && eff[pBoth] == 2 && eff[pGame] == 1);   // a garment the game hides keeps covering
+        // With the Nude body box ticked (hidden[nude] == 0) and the garments still worn, covered skin/clothing
+        // pieces stay behind the garments (drawing them in front pokes through); unticking a covering garment
+        // reveals its pieces exactly as the game does.
         hidden[top] = hidden[bra] = 0;
         hidden[nude] = 0;
         eff = exporter::EffectiveHiddenParts(sc, hidden);
-        CHECK(eff[pTop] == 2 && eff[pBoth] == 2 && eff[pGame] == 2);   // nude box: everything, clothes stay
-        CHECK(eff[top] == 0 && eff[body] == 0);
+        CHECK(eff[pTop] == 1 && eff[pBoth] == 1 && eff[pGame] == 1 && eff[pBraUnder] == 1 && eff[pInnerUnder] == 1);
+        CHECK(eff[top] == 0 && eff[body] == 0 && eff[bra] == 0 && eff[inner] == 0);
+        hidden[top] = 1;
+        eff = exporter::EffectiveHiddenParts(sc, hidden);
+        CHECK(eff[pTop] == 2 && eff[pBraUnder] == 2 && eff[pInnerUnder] == 2 && eff[pBoth] == 1 && eff[pGame] == 1);
         hidden[body] = 1;
         eff = exporter::EffectiveHiddenParts(sc, hidden);
         CHECK(eff[pTop] == 1);   // no body, no skin pieces
