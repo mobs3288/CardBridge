@@ -5,6 +5,7 @@
 #include "pmx/BoneAliases.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -33,6 +34,11 @@ static constexpr float kSwayTwist = 0.06f;
 static constexpr float kSwayOmega = 5.0f;
 static constexpr float kSwayMass = 0.10f;
 static constexpr float kSwayDamping = 0.85f;
+// A skin-tight garment (bra, shorts, tights, bodysuit) sits on the body surface; it is not hanging cloth.
+// Giving its lower half a physics pendulum tears it off the skin in motion and the body pushes through it.
+// Hanging cloth (a cape, coat or skirt) keeps a clear air gap from the body; the median lower vertex's
+// distance to the body surface is below this bound for a garment that hugs the skin, above it for cloth.
+static constexpr float kBodyHugDistance = 0.010f;   // metres
 
 static Vec3 normalizeSafe(Vec3 v, Vec3 fallback) {
     const float l = std::sqrt(v.x * v.x + v.y * v.y + v.z * v.z);
@@ -78,6 +84,62 @@ struct PartSway {
     std::vector<float> linkLen;     // per link: head to the next head (the last one to the hem)
 };
 
+// The body surface (the body part and the hidden under pieces that hold masked skin), bucketed into cells
+// of the hug distance. One query checks whether a point lies within that distance of any body vertex.
+struct BodyProximity {
+    float cell = kBodyHugDistance;
+    Vec3 origin{0, 0, 0};
+    std::map<std::array<int, 3>, std::vector<Vec3>> cells;
+
+    void build(const assemble::Scene& scene) {
+        std::vector<Vec3> pts;
+        for (const auto& p : scene.parts) {
+            const bool body = p.id == "body" || (p.underPiece && p.underOf == "body");
+            if (!body) continue;
+            for (int mi : p.meshes) {
+                if (mi < 0 || static_cast<size_t>(mi) >= scene.meshes.size()) continue;
+                for (const auto& v : scene.meshes[static_cast<size_t>(mi)].vertices) {
+                    if (!std::isfinite(v.pos.x) || !std::isfinite(v.pos.y) || !std::isfinite(v.pos.z)) continue;
+                    pts.push_back(v.pos);
+                }
+            }
+        }
+        if (pts.empty()) return;
+        origin = pts.front();
+        for (const Vec3& p : pts) {
+            origin.x = std::min(origin.x, p.x);
+            origin.y = std::min(origin.y, p.y);
+            origin.z = std::min(origin.z, p.z);
+        }
+        for (const Vec3& p : pts) {
+            const std::array<int, 3> k{static_cast<int>(std::floor((p.x - origin.x) / cell)),
+                                       static_cast<int>(std::floor((p.y - origin.y) / cell)),
+                                       static_cast<int>(std::floor((p.z - origin.z) / cell))};
+            cells[k].push_back(p);
+        }
+    }
+    bool empty() const { return cells.empty(); }
+    bool within(Vec3 p, float dist) const {
+        if (cells.empty()) return false;
+        const int cx = static_cast<int>(std::floor((p.x - origin.x) / cell));
+        const int cy = static_cast<int>(std::floor((p.y - origin.y) / cell));
+        const int cz = static_cast<int>(std::floor((p.z - origin.z) / cell));
+        const int reach = std::max(1, static_cast<int>(std::ceil(dist / cell)));
+        const float d2 = dist * dist;
+        for (int dz = -reach; dz <= reach; ++dz)
+            for (int dy = -reach; dy <= reach; ++dy)
+                for (int dx = -reach; dx <= reach; ++dx) {
+                    auto it = cells.find({cx + dx, cy + dy, cz + dz});
+                    if (it == cells.end()) continue;
+                    for (const Vec3& q : it->second) {
+                        const float dx = q.x - p.x, dy = q.y - p.y, dz = q.z - p.z;
+                        if (dx * dx + dy * dy + dz * dz <= d2) return true;
+                    }
+                }
+        return false;
+    }
+};
+
 } // namespace
 
 void AddGarmentSway(const assemble::Scene& scene, pmx::Model& model, float scale, const std::vector<int>& meshBase) {
@@ -93,6 +155,10 @@ void AddGarmentSway(const assemble::Scene& scene, pmx::Model& model, float scale
         // cf_s_arm01 sits three levels under it - matching exact names alone would miss it.
         for (int b = static_cast<int>(i); b >= 0 && static_cast<size_t>(b) < scene.bones.size(); b = scene.bones[static_cast<size_t>(b)].parent)
             if (IsLimbBone(scene.bones[static_cast<size_t>(b)].name)) { limb[i] = 1; break; }
+
+    BodyProximity body;
+    body.build(scene);
+    const bool swayDbg = std::getenv("CARDBRIDGE_DEBUG_SWAY") != nullptr;
 
     std::vector<PartSway> wanted;
     for (const auto& part : scene.parts) {
@@ -151,6 +217,19 @@ void AddGarmentSway(const assemble::Scene& scene, pmx::Model& model, float scale
             }
         }
         if (lowerCount < 80) continue;   // too little cloth below the line to be worth a chain
+        // Skin-tight garments (a bra, shorts, tights, bodysuit) are a second skin, not hanging cloth: their
+        // lower half hugs the body surface, so a swaying hem leaves the skin it covers and exposes it in motion.
+        // Measured from geometry alone - at least half the lower vertices within the hug distance of the body.
+        if (!body.empty()) {
+            size_t hugging = 0;
+            for (const Vec3& p : lowerPos) if (body.within(p, kBodyHugDistance)) ++hugging;
+            if (hugging * 2 >= lowerCount) {
+                if (swayDbg)
+                    std::fprintf(stderr, "sway: %s skipped (skin-tight: %zu/%zu lower verts within %.1f mm of the body)\n",
+                                 part.id.c_str(), hugging, lowerCount, kBodyHugDistance * 1000.0f);
+                continue;
+            }
+        }
         int anchor = -1;
         float bestW = 0.0f;
         for (const auto& [b, w] : upperWeight) if (w > bestW) { bestW = w; anchor = b; }
@@ -330,7 +409,7 @@ void AddGarmentSway(const assemble::Scene& scene, pmx::Model& model, float scale
             }
         }
 
-        if (std::getenv("CARDBRIDGE_DEBUG_SWAY"))
+        if (swayDbg)
             std::fprintf(stderr, "sway: %s anchor=%s pivot=(%.3f %.3f %.3f) links=%d drop=%.3f verts=%zu legFollow=%d\n", ps.part->id.c_str(),
                          scene.bones[static_cast<size_t>(ps.anchorBone)].name.c_str(),
                          ps.pivot.x, ps.pivot.y, ps.pivot.z, kSwayLinks, ps.pivotY - ps.minY, ps.lowerVerts, legFollow ? 1 : 0);

@@ -1,8 +1,24 @@
 # Garment physics for the PMX export — authored drape, stability, and secondary motion
 
-**Status:** the physics described below is the design log for the export's hair/jiggle/sway layers. Update 15 is the current
-authored-garment cloth behaviour (smooth world-gravity drape and settling for authored garment DynamicBone chains in the viewer
-preview and the PMX).
+**Status:** the physics described below is the design log for the export's hair/jiggle/sway layers. Update 16 adds the
+body-proximity gate for synthesized sway; Update 15 is the authored-garment cloth behaviour (smooth world-gravity drape and
+settling for authored garment DynamicBone chains in the viewer preview and the PMX).
+
+## Update 16 — synthesized sway skips skin-tight garments (bra, shorts, tights)
+
+The Update 13 synthesized sway chain is for hanging cloth, but a tight bra or pair of shorts has no authored
+DynamicBone chain either and is tall and torso-skinned enough to pass the old filters. It then got three `sway`
+bones and up to 45% of its lower-half weights: rest pose unchanged (so the static preview looked fine), but in
+motion or MMD physics the pendulum swung the hem away from the torso and the body pushed through the garment
+(on `KK_402712` + `KKCLOTHING_000606`, 465/2095 bra verts at up to 0.45 sway weight, 6.9 mm hem travel at a gentle
+2.9°/link, 20.5 mm at 8.6°/link, against a 0.4 mm bra-to-skin gap).
+
+`AddGarmentSway` now builds a grid of the body skin vertices (`body` and the hidden `body.under.*` pieces) and
+skips a candidate whose lower half is skin-tight: at least half of its lower vertices within `kBodyHugDistance`
+(10 mm) of the body surface. The bra (1635/1635) and shorts (496/496) are skipped; loose hanging cloth is kept
+(the cape `outfit4.top` has 30 mm median clearance and keeps its chain). The rule uses only geometry and the body
+surface, never a slot, part name or item id, and a scene with no body reference keeps the old behaviour.
+Rest geometry, authored chains, hair and jiggle physics are unchanged.
 
 ## Update 15 — cloth curves from the shoulder and settles (no rigid upper arch, no shake)
 

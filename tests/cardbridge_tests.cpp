@@ -4443,6 +4443,72 @@ void unitTests() {
         CHECK(m2.bones.size() == 3 && m2.rigidBodies.empty() && m2.joints.empty());
     });
 
+    test("garment sway: a skin-tight garment on the body gets no sway chain; hanging cloth clear of the body still does", [] {
+        struct Result { size_t bones, bodies, joints; float swayWeight; };
+        // bodyZ is the gap between the body skin and the garment's lower half: 4 mm for a second-skin garment
+        // (bra / shorts / tights), 30 mm for a loose hanging cape.
+        auto run = [](float bodyZ) -> Result {
+            assemble::Scene s;
+            s.bones.push_back({"cf_s_spine03", -1, {0, 1.2f, 0}, "rig"});
+            s.bones.push_back({"cf_s_waist02", 0, {0, 1.0f, 0}, "rig"});
+            assemble::SceneMesh garment;
+            auto addV = [&](float x, float y, int bone) {
+                assemble::SceneVertex v;
+                v.pos = {x, y, 0};
+                v.bone[0] = bone;
+                v.weight[0] = 1.0f;
+                garment.vertices.push_back(v);
+            };
+            for (int i = 0; i < 8; ++i) addV(0.0f, 1.22f + 0.01f * i, 0);        // upper: torso holds it
+            for (int i = 0; i < 100; ++i) addV(0.10f * (i % 5), 1.0f + 0.001f * i, 1);   // lower: sways if cloth
+            assemble::SceneMesh bodymesh;
+            for (const auto& v : garment.vertices) {
+                if (v.pos.y >= 1.16f) continue;   // only the body surface beside the lower half matters
+                assemble::SceneVertex bv;
+                bv.pos = {v.pos.x, v.pos.y, bodyZ};
+                bodymesh.vertices.push_back(bv);
+            }
+            s.meshes.push_back(std::move(bodymesh));
+            s.meshes.push_back(std::move(garment));
+            assemble::ScenePart body;
+            body.id = "body.under.test";   // masked body skin lives in under pieces: it still counts as the body
+            body.group = "Body";
+            body.meshes = {0};
+            body.underPiece = true;
+            body.underOf = "body";
+            s.parts.push_back(body);
+            assemble::ScenePart part;
+            part.id = "outfit0.test";
+            part.group = "Outfit";
+            part.garment = true;
+            part.meshes = {1};
+            s.parts.push_back(part);
+            pmx::Model m;
+            for (const auto& b : s.bones) {
+                pmx::Bone pb; pb.name = b.name; pb.parent = b.parent; pb.position = b.pos;
+                m.bones.push_back(pb);
+            }
+            const auto& gv = s.meshes[1].vertices;
+            for (const auto& v : gv) {
+                pmx::Vertex pv;
+                pv.position = v.pos;
+                for (int k = 0; k < 4; ++k) { pv.bone[k] = v.bone[k]; pv.weight[k] = v.weight[k]; }
+                m.vertices.push_back(pv);
+            }
+            exporter::AddGarmentSway(s, m, 1.0f, {-1, 0});
+            float sway = 0;
+            for (const auto& v : m.vertices)
+                for (int k = 0; k < 4; ++k)
+                    if (v.bone[k] >= static_cast<int>(s.bones.size()) && v.weight[k] > 0) sway += v.weight[k];
+            return {m.bones.size(), m.rigidBodies.size(), m.joints.size(), sway};
+        };
+        const Result tight = run(0.004f);
+        CHECK(tight.bones == 2 && tight.bodies == 0 && tight.joints == 0 && tight.swayWeight == 0.0f);   // skin-tight bra/shorts stay welded to the body
+        const Result loose = run(0.030f);
+        CHECK(loose.bones == 5 && loose.bodies == 4 && loose.joints == 3);   // a loose hanging garment keeps its sway chain
+        CHECK(loose.swayWeight > 0.0f);
+    });
+
     test("physics: the distribution curves reach the joints (stiff where a ponytail is tied, free toward its tip)", [] {
         assemble::Scene s;
         s.bones.push_back({"head", -1, {0, 1.2f, 0}, "rig"});
