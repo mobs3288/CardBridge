@@ -150,6 +150,133 @@ std::vector<char> CutoutMaterials(const Scene& scene) {
 
 } // namespace
 
+void SplitBustUnderPieces(Scene& scene) {
+    // Bust/torso under pieces (the body's breast/nipple and under-bust torso skin, the bra cups hidden under a
+    // top, and any inner garment's bust region) are the one region that pokes through a worn garment when shown
+    // with the Nude body box. Split them off into their own under-piece part (underPieceBust) so
+    // EffectiveHiddenParts keeps only that region behind its garment while every other under piece (arms,
+    // shoulders, inner sleeves, limbs...) comes back as before.
+    bool any = false;
+    for (const auto& p : scene.parts) if (p.underPiece) { any = true; break; }
+    if (!any) return;
+    auto lowerName = [](const std::string& name) {
+        std::string lower = name;
+        for (char& c : lower) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        return lower;
+    };
+    std::vector<char> bustBone(scene.bones.size(), 0), limbBone(scene.bones.size(), 0);
+    for (size_t i = 0; i < scene.bones.size(); ++i) {
+        const std::string n = lowerName(scene.bones[i].name);
+        if (n.find("bust") != std::string::npos || n.find("bnip") != std::string::npos) bustBone[i] = 1;
+        for (const char* limb : {"arm", "elbow", "wrist", "hand", "finger", "shoulder", "thigh", "leg", "knee", "ankle", "foot", "toe"})
+            if (n.find(limb) != std::string::npos) { limbBone[i] = 1; break; }
+    }
+    if (scene.bones.empty()) return;
+    auto vertexWeight = [&](const SceneVertex& v, const std::vector<char>& flag) {
+        float w = 0.0f;
+        for (int k = 0; k < 4; ++k) {
+            if (v.weight[k] <= 0.0f) continue;
+            if (v.bone[k] >= 0 && static_cast<size_t>(v.bone[k]) < flag.size() && flag[static_cast<size_t>(v.bone[k])]) w += v.weight[k];
+        }
+        return w;
+    };
+    constexpr float kBustWeight = 0.01f;
+    constexpr float kLimbWeight = 0.50f;
+    std::map<std::string, size_t> byId;
+    for (size_t i = 0; i < scene.parts.size(); ++i) byId[scene.parts[i].id] = i;
+    const size_t partCount = scene.parts.size();
+    for (size_t pi = 0; pi < partCount; ++pi) {
+        if (!scene.parts[pi].underPiece) continue;
+        // Only masked/clothing-mask pieces over named garments; sentinel pieces ("always", "kokan", "") keep
+        // their existing behaviour.
+        bool named = true;
+        for (const auto& c : scene.parts[pi].coveredBy) if (c.empty() || byId.find(c) == byId.end()) { named = false; break; }
+        if (!named) continue;
+        std::vector<char> bustTri;
+        for (int mi : scene.parts[pi].meshes) {
+            if (mi < 0 || static_cast<size_t>(mi) >= scene.meshes.size()) continue;
+            const SceneMesh& m = scene.meshes[static_cast<size_t>(mi)];
+            for (const auto& sub : m.submeshes) {
+                for (size_t t = 0; t + 2 < sub.indices.size(); t += 3) {
+                    bool bust = false;
+                    float maxLimb = 0.0f;
+                    for (int k = 0; k < 3; ++k) {
+                        const uint32_t vi = sub.indices[t + static_cast<size_t>(k)];
+                        if (vi >= m.vertices.size()) continue;
+                        const SceneVertex& v = m.vertices[vi];
+                        if (vertexWeight(v, bustBone) > kBustWeight) bust = true;
+                        maxLimb = std::max(maxLimb, vertexWeight(v, limbBone));
+                    }
+                    // Body under pieces also keep the front/under-bust torso skin behind a worn top: any torso
+                    // triangle without meaningful arm/leg weight is part of the covered bust/torso surface,
+                    // while arm/shoulder/limb pieces stay visible with Nude body as before.
+                    if (scene.parts[pi].underOf == "body" && maxLimb < kLimbWeight) bust = true;
+                    bustTri.push_back(bust ? 1 : 0);
+                }
+            }
+        }
+        size_t nBust = 0;
+        for (char c : bustTri) nBust += c ? 1 : 0;
+        const size_t nTotal = bustTri.size();
+        if (nTotal == 0 || nBust == 0) continue;
+        if (nBust == nTotal) { scene.parts[pi].underPieceBust = true; continue; }
+        ScenePart bustPart = scene.parts[pi];   // copy metadata before parts grows
+        bustPart.id = scene.parts[pi].id + ".bust";
+        bustPart.label = scene.parts[pi].label + " bust";
+        bustPart.detail = scene.parts[pi].detail + "; bust/torso region kept behind worn tops";
+        bustPart.underPieceBust = true;
+        bustPart.startHidden = true;
+        bustPart.visibleInPreview = false;
+        bustPart.meshes.clear();
+        const int bustPartIndex = static_cast<int>(scene.parts.size());
+        const std::vector<int> meshList = scene.parts[pi].meshes;
+        std::vector<int> keptMeshes;
+        size_t triAt = 0;
+        for (int mi : meshList) {
+            if (mi < 0 || static_cast<size_t>(mi) >= scene.meshes.size()) continue;
+            SceneMesh& m = scene.meshes[static_cast<size_t>(mi)];
+            SceneMesh nm;
+            nm.name = m.name + ".bust";
+            nm.part = bustPartIndex;
+            nm.reshapable = m.reshapable;
+            std::map<uint32_t, uint32_t> remap;
+            std::vector<SceneSubmesh> keptSubs;
+            for (const auto& sub : m.submeshes) {
+                SceneSubmesh keepSub = sub;
+                keepSub.indices.clear();
+                SceneSubmesh moveSub = sub;
+                moveSub.indices.clear();
+                for (size_t t = 0; t + 2 < sub.indices.size(); t += 3) {
+                    const bool isBust = triAt < bustTri.size() && bustTri[triAt] == 1;
+                    ++triAt;
+                    for (int k = 0; k < 3; ++k) {
+                        const uint32_t oldV = sub.indices[t + static_cast<size_t>(k)];
+                        if (!isBust) { keepSub.indices.push_back(oldV); continue; }
+                        if (oldV >= m.vertices.size()) continue;
+                        auto it = remap.find(oldV);
+                        if (it == remap.end()) {
+                            it = remap.emplace(oldV, static_cast<uint32_t>(nm.vertices.size())).first;
+                            nm.vertices.push_back(m.vertices[oldV]);
+                        }
+                        moveSub.indices.push_back(it->second);
+                    }
+                }
+                if (!keepSub.indices.empty()) keptSubs.push_back(std::move(keepSub));
+                if (!moveSub.indices.empty()) nm.submeshes.push_back(std::move(moveSub));
+            }
+            m.submeshes = std::move(keptSubs);
+            if (!m.submeshes.empty()) keptMeshes.push_back(mi);
+            if (!nm.submeshes.empty() && !nm.vertices.empty()) {
+                const int newMi = static_cast<int>(scene.meshes.size());
+                scene.meshes.push_back(std::move(nm));
+                bustPart.meshes.push_back(newMi);
+            }
+        }
+        scene.parts[pi].meshes = std::move(keptMeshes);
+        scene.parts.push_back(std::move(bustPart));
+    }
+}
+
 std::vector<CoverageProvider> GatherOpaqueProviders(const Scene& scene, bool excludeCutout) {
     std::vector<CoverageProvider> providers;
     providers.reserve(40960);

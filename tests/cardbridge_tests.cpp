@@ -3742,48 +3742,136 @@ void unitTests() {
         try { pmx::WritePmx(m); } catch (const FormatError&) { threw = true; }
         CHECK(threw);
     });
-    test("nude body: under pieces show only when their covering garment is off, never through the worn garment", [] {
+    test("nude body: under pieces show when their garments are off or the nude box is ticked", [] {
         using namespace assemble;
         Scene sc;
         auto add = [&](const std::string& id, bool visible = true) { ScenePart p; p.id = id; p.visibleInPreview = visible; sc.parts.push_back(p); return sc.parts.size() - 1; };
-        size_t body = add("body"), top = add("top"), bra = add("bra"), inner = add("inner"), hiddenByGame = add("hid", false);
-        (void)body; (void)inner;
+        size_t body = add("body"), top = add("top"), bra = add("bra"), hiddenByGame = add("hid", false);
         size_t pTop = add("body.under.top", false), pBoth = add("body.under.bra+top", false), pGame = add("body.under.always", false);
         sc.parts[pTop].underPiece = true; sc.parts[pTop].underOf = "body"; sc.parts[pTop].coveredBy = {"top"};
         sc.parts[pBoth].underPiece = true; sc.parts[pBoth].underOf = "body"; sc.parts[pBoth].coveredBy = {"bra", "top"};
         sc.parts[pGame].underPiece = true; sc.parts[pGame].underOf = "body"; sc.parts[pGame].coveredBy = {""};
-        size_t pBraUnder = add("bra.under.top", false);   // a clothing layer hidden by another garment, not skin
-        sc.parts[pBraUnder].underPiece = true; sc.parts[pBraUnder].underOf = "bra"; sc.parts[pBraUnder].coveredBy = {"top"};
-        size_t pInnerUnder = add("inner.under.top", false);
-        sc.parts[pInnerUnder].underPiece = true; sc.parts[pInnerUnder].underOf = "inner"; sc.parts[pInnerUnder].coveredBy = {"top"};
         size_t nude = add("nude");
         sc.parts[nude].nudeSwitch = true;
         (void)hiddenByGame;
         std::vector<char> hidden(sc.parts.size(), 0);
         hidden[nude] = 1;
         auto eff = exporter::EffectiveHiddenParts(sc, hidden);
-        CHECK(eff[pTop] == 1 && eff[pBoth] == 1 && eff[pGame] == 1 && eff[pBraUnder] == 1 && eff[pInnerUnder] == 1);   // everything dressed: no skin
+        CHECK(eff[pTop] == 1 && eff[pBoth] == 1 && eff[pGame] == 1);   // everything dressed: no skin
         hidden[top] = 1;
         eff = exporter::EffectiveHiddenParts(sc, hidden);
         CHECK(eff[pTop] == 2 && eff[pBoth] == 1 && eff[pGame] == 1);   // top off: the skin only it covers; the bra still covers its part
-        CHECK(eff[pBraUnder] == 2 && eff[pInnerUnder] == 2);           // top off: the clothing layers it hid come back too
         hidden[bra] = 1;
         eff = exporter::EffectiveHiddenParts(sc, hidden);
         CHECK(eff[pTop] == 2 && eff[pBoth] == 2 && eff[pGame] == 1);   // a garment the game hides keeps covering
-        // With the Nude body box ticked (hidden[nude] == 0) and the garments still worn, covered skin/clothing
-        // pieces stay behind the garments (drawing them in front pokes through); unticking a covering garment
-        // reveals its pieces exactly as the game does.
         hidden[top] = hidden[bra] = 0;
         hidden[nude] = 0;
         eff = exporter::EffectiveHiddenParts(sc, hidden);
-        CHECK(eff[pTop] == 1 && eff[pBoth] == 1 && eff[pGame] == 1 && eff[pBraUnder] == 1 && eff[pInnerUnder] == 1);
-        CHECK(eff[top] == 0 && eff[body] == 0 && eff[bra] == 0 && eff[inner] == 0);
-        hidden[top] = 1;
-        eff = exporter::EffectiveHiddenParts(sc, hidden);
-        CHECK(eff[pTop] == 2 && eff[pBraUnder] == 2 && eff[pInnerUnder] == 2 && eff[pBoth] == 1 && eff[pGame] == 1);
+        CHECK(eff[pTop] == 2 && eff[pBoth] == 2 && eff[pGame] == 2);   // nude box: everything, clothes stay
+        CHECK(eff[top] == 0 && eff[body] == 0);
         hidden[body] = 1;
         eff = exporter::EffectiveHiddenParts(sc, hidden);
         CHECK(eff[pTop] == 1);   // no body, no skin pieces
+    });
+    test("nude body: bust under pieces stay behind a worn top while the rest of the under skin shows with the box", [] {
+        using namespace assemble;
+        Scene sc;
+        auto add = [&](const std::string& id, bool visible = true) { ScenePart p; p.id = id; p.visibleInPreview = visible; sc.parts.push_back(p); return sc.parts.size() - 1; };
+        size_t body = add("body"), top = add("top"), braPart = add("bra"); (void)braPart;
+        size_t arm = add("body.under.top", false);
+        sc.parts[arm].underPiece = true; sc.parts[arm].underOf = "body"; sc.parts[arm].coveredBy = {"top"};
+        size_t bust = add("body.under.top.bust", false);
+        sc.parts[bust].underPiece = true; sc.parts[bust].underPieceBust = true; sc.parts[bust].underOf = "body"; sc.parts[bust].coveredBy = {"top"};
+        size_t bra = add("bra.under.top", false);
+        sc.parts[bra].underPiece = true; sc.parts[bra].underPieceBust = true; sc.parts[bra].underOf = "bra"; sc.parts[bra].coveredBy = {"top"};
+        size_t nude = add("nude");
+        sc.parts[nude].nudeSwitch = true;
+        std::vector<char> hidden(sc.parts.size(), 0);
+        hidden[nude] = 1;   // box unticked: all under pieces stay behind the worn garments
+        auto eff = exporter::EffectiveHiddenParts(sc, hidden);
+        CHECK(eff[arm] == 1 && eff[bust] == 1 && eff[bra] == 1);
+        hidden[nude] = 0;   // box ticked: arm/shoulder/other under skin shows, bust stays behind the top
+        eff = exporter::EffectiveHiddenParts(sc, hidden);
+        CHECK(eff[arm] == 2 && eff[bust] == 1 && eff[bra] == 1);
+        CHECK(eff[top] == 0 && eff[body] == 0);
+        // Export starts the same way: the non-bust under piece is visible, the bust pieces hidden.
+        exporter::ApplyPartStateForExport(sc, hidden);
+        CHECK(!sc.parts[arm].startHidden && sc.parts[bust].startHidden && sc.parts[bra].startHidden);
+        // Taking the top off reveals the bust pieces too (full body/clothes state).
+        hidden[top] = 1;
+        eff = exporter::EffectiveHiddenParts(sc, hidden);
+        CHECK(eff[arm] == 2 && eff[bust] == 2 && eff[bra] == 2);
+        // Hiding the body (parent) hides its under pieces even with the box ticked.
+        hidden[top] = 0; hidden[body] = 1;
+        eff = exporter::EffectiveHiddenParts(sc, hidden);
+        CHECK(eff[arm] == 1 && eff[bust] == 1 && eff[bra] == 1);
+    });
+    test("bust under pieces: SplitBustUnderPieces splits bust/torso-weighted triangles from arm/other triangles", [] {
+        using namespace assemble;
+        Scene sc;
+        const int armBone = static_cast<int>(sc.bones.size()); sc.bones.push_back({"cf_s_arm01_L", -1, {0, 1, 0}, "rig"});
+        const int bustBone = static_cast<int>(sc.bones.size()); sc.bones.push_back({"cf_s_bust01_L", -1, {0, 1.2f, 0}, "rig"});
+        auto vtx = [](float x, float y, float z, int bone) {
+            SceneVertex v; v.pos = {x, y, z}; v.normal = {0, 0, 1};
+            v.bone[0] = bone; v.weight[0] = 1.0f;
+            return v;
+        };
+        { SceneMesh m; m.vertices = {vtx(0, 0, 0, armBone)}; m.submeshes = {{0, {0, 0, 0}}}; sc.meshes.push_back(m); }
+        { ScenePart p; p.id = "body"; p.group = "Body"; p.meshes = {0}; sc.parts.push_back(p); }
+        { SceneMesh m; m.vertices = {vtx(0, 0, 0, armBone)}; m.submeshes = {{0, {0, 0, 0}}}; sc.meshes.push_back(m); }
+        { ScenePart p; p.id = "top"; p.group = "Outfit"; p.meshes = {1}; sc.parts.push_back(p); }
+        // Under piece: one arm-weighted triangle (x 0..0.5) and one bust-weighted triangle (x 1..1.5).
+        {
+            SceneMesh m;
+            m.vertices = {vtx(0.0f, 0, 0, armBone), vtx(0.5f, 0, 0, armBone), vtx(0.0f, 0.5f, 0, armBone),
+                          vtx(1.0f, 0, 0, bustBone), vtx(1.5f, 0, 0, bustBone), vtx(1.0f, 0.5f, 0, bustBone)};
+            m.submeshes = {{0, {0, 1, 2, 3, 4, 5}}};
+            sc.meshes.push_back(m);
+        }
+        {
+            ScenePart p; p.id = "body.under.top"; p.group = "Body"; p.meshes = {2};
+            p.visibleInPreview = false; p.underPiece = true; p.underOf = "body"; p.coveredBy = {"top"};
+            sc.parts.push_back(p);
+        }
+        const size_t partsBefore = sc.parts.size();
+        SplitBustUnderPieces(sc);
+        CHECK(sc.parts.size() == partsBefore + 1);
+        CHECK(sc.parts[2].id == "body.under.top" && !sc.parts[2].underPieceBust && sc.parts[2].underPiece);
+        CHECK(sc.parts[3].id == "body.under.top.bust" && sc.parts[3].underPieceBust && sc.parts[3].underPiece);
+        CHECK(sc.parts[3].underOf == "body" && sc.parts[3].coveredBy == std::vector<std::string>{"top"});
+        CHECK(sc.parts[2].meshes.size() == 1 && sc.parts[3].meshes.size() == 1);
+        const auto& keep = sc.meshes[static_cast<size_t>(sc.parts[2].meshes[0])];
+        const auto& moved = sc.meshes[static_cast<size_t>(sc.parts[3].meshes[0])];
+        CHECK(keep.submeshes[0].indices.size() == 3 && moved.submeshes[0].indices.size() == 3 && moved.vertices.size() == 3);
+        for (const auto& v : moved.vertices) CHECK(v.pos.x >= 0.99f);   // the bust-weighted triangle moved
+        // EffectiveHiddenParts: Nude body shows the arm piece, keeps the bust piece behind the worn top.
+        const size_t nude = sc.parts.size();
+        { ScenePart p; p.id = "nude"; p.nudeSwitch = true; p.visibleInPreview = true; sc.parts.push_back(p); }
+        std::vector<char> hidden(sc.parts.size(), 0);
+        auto eff = exporter::EffectiveHiddenParts(sc, hidden);
+        CHECK(eff[2] == 2 && eff[3] == 1);
+        hidden[nude] = 1;
+        eff = exporter::EffectiveHiddenParts(sc, hidden);
+        CHECK(eff[2] == 1 && eff[3] == 1);
+        // A piece wholly in the bust/torso region is marked in place, no extra part: here a body under piece
+        // weighted only to a spine bone (no bust or limb weight) still counts as the covered torso surface.
+        Scene sc2;
+        const int b0 = static_cast<int>(sc2.bones.size()); sc2.bones.push_back({"cf_s_spine02", -1, {0, 1, 0}, "rig"});
+        {
+            SceneMesh m; m.vertices = {vtx(1.0f, 0, 0, b0), vtx(1.5f, 0, 0, b0), vtx(1.0f, 0.5f, 0, b0)};
+            m.submeshes = {{0, {0, 1, 2}}}; sc2.meshes.push_back(m);
+        }
+        { ScenePart p; p.id = "body"; p.group = "Body"; sc2.parts.push_back(p); }
+        { ScenePart p; p.id = "top"; p.group = "Outfit"; sc2.parts.push_back(p); }
+        { ScenePart p; p.id = "body.under.top"; p.group = "Body"; p.meshes = {0}; p.visibleInPreview = false; p.underPiece = true; p.underOf = "body"; p.coveredBy = {"top"}; sc2.parts.push_back(p); }
+        SplitBustUnderPieces(sc2);
+        CHECK(sc2.parts.size() == 3 && sc2.parts[2].underPieceBust && sc2.parts[2].meshes.size() == 1);
+        // A sentinel-covered piece ("always") is left alone.
+        Scene sc3 = sc2;
+        sc3.parts[2].underPieceBust = false;
+        sc3.parts[2].coveredBy = {"always"};
+        SplitBustUnderPieces(sc3);
+        CHECK(!sc3.parts[2].underPieceBust);
     });
     test("hidden item: not in the export at all, its own bones pruned, preview 1:1 with the viewer", [] {
         using namespace assemble;

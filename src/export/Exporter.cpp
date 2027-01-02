@@ -749,6 +749,7 @@ nlohmann::json BuildManifest(const assemble::Scene& scene, const card::Card& car
         jp["include_in_export"] = p.includeInExport;
         if (p.fromClothing) jp["from_clothing"] = true;
         if (p.underPiece) { jp["under_piece_of"] = p.underOf; jp["covered_by"] = p.coveredBy; }
+        if (p.underPieceBust) jp["under_piece_bust"] = true;
         if (p.startHidden) jp["start_hidden"] = true;
         if (p.nudeSwitch) jp["nude_switch"] = true;
         jp["asset_status"] = p.status;
@@ -1217,7 +1218,9 @@ ExportResult ExportSceneImpl(const assemble::Scene& scene, const card::Card& car
         if (!under.empty()) {
             pmx::Morph nude;
             nude.name = "Nude body";
-            for (auto& [pi, mi] : showMorph) if (scene.parts[pi].underPiece) nude.group.emplace_back(mi, 1.0f);
+            // The bust pieces stay behind their top in the standalone Nude body morph too (no areola/bra poke-through);
+            // "Take off <top>" and "All clothes off" still bring them back with the garment gone.
+            for (auto& [pi, mi] : showMorph) if (scene.parts[pi].underPiece && !scene.parts[pi].underPieceBust) nude.group.emplace_back(mi, 1.0f);
             if (!nude.group.empty()) addMorph(std::move(nude));
         }
         const int nudeIndex = [&] { for (size_t i = 0; i < model.morphs.size(); ++i) if (model.morphs[i].name == "Nude body") return static_cast<int>(i); return -1; }();

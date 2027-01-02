@@ -76,4 +76,13 @@ std::vector<char> ClassifyBodyOcclusion(const Scene& scene, const std::vector<in
 // `applyCoverage` gates the ray-based suppression layer alone (KokanHide still applies either way); keep it false when a body mask resolved.
 BodySuppressionStats SuppressBodyUnderGarments(Scene& scene, const std::vector<std::string>& kokanHiders, bool applyCoverage = true);
 
+// Splits the bust/torso region of under pieces (the body's breast/nipple and under-bust torso skin and the
+// bra/inner garments at the bust) into their own part (id + ".bust", ScenePart::underPieceBust = true): body
+// triangles weighted to the bust/bnip bones or without meaningful arm/leg weight. A piece wholly in that region
+// is marked in place. Pieces whose coveredBy holds a sentinel id ("always", "kokan", "") are left alone. Called
+// after the mask / suppression passes; EffectiveHiddenParts keeps these pieces behind a worn garment even with
+// the Nude body box ticked (no areola/torso/bra poke-through) while every other under piece (arms, shoulders,
+// inner sleeves, limbs...) follows the Nude body switch as before.
+void SplitBustUnderPieces(Scene& scene);
+
 } // namespace cardbridge::assemble

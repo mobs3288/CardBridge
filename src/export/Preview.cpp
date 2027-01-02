@@ -1209,18 +1209,21 @@ std::vector<char> EffectiveHiddenParts(const assemble::Scene& scene, const std::
     std::vector<char> eff = hidden;
     auto shown = [&](size_t i) { return scene.parts[i].visibleInPreview && !hidden[i]; };
     std::map<std::string, size_t> byId;
-    for (size_t i = 0; i < scene.parts.size(); ++i) byId[scene.parts[i].id] = i;
+    bool nude = false;
+    for (size_t i = 0; i < scene.parts.size(); ++i) {
+        byId[scene.parts[i].id] = i;
+        if (scene.parts[i].nudeSwitch && !hidden[i]) nude = true;
+    }
     for (size_t i = 0; i < scene.parts.size(); ++i) {
         const auto& p = scene.parts[i];
         if (!p.underPiece) continue;
         auto parent = byId.find(p.underOf);
         bool show = parent != byId.end() && shown(parent->second);
-        // An under piece is only visible when none of the garments over it is drawn. The Nude body box does not
-        // override a still-visible garment: drawing the covered skin (or hidden underwear / inner garment) in front
-        // of clothing makes it poke through wherever the body or the inner mesh is a hair outside the garment. The
-        // pieces appear as soon as their covering garment is unticked or made translucent, and body skin stays
-        // whole in the export for the PMX morphs.
-        if (show)
+        // The Nude body box switches every under piece on, except the bust/torso region (breast/nipple and
+        // under-bust body skin, bra/inner garments at the bust): that stays behind a still-visible garment so it
+        // cannot poke through the top. All other under pieces (arms, shoulders, inner sleeves...) show as before.
+        const bool nudeShows = nude && !p.underPieceBust;
+        if (show && !nudeShows)
             for (const auto& id : p.coveredBy) {
                 // The assembly's own body pieces use the sentinels "always" / "kokan" (and "" in tests) instead of a part id.
                 // They hold the body triangles removed from the body mesh at assembly time, so they stay drawn while covered:
