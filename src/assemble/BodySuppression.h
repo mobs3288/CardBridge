@@ -76,13 +76,15 @@ std::vector<char> ClassifyBodyOcclusion(const Scene& scene, const std::vector<in
 // `applyCoverage` gates the ray-based suppression layer alone (KokanHide still applies either way); keep it false when a body mask resolved.
 BodySuppressionStats SuppressBodyUnderGarments(Scene& scene, const std::vector<std::string>& kokanHiders, bool applyCoverage = true);
 
-// Splits the bust/torso region of under pieces (the body's breast/nipple and under-bust torso skin and the
-// bra/inner garments at the bust) into their own part (id + ".bust", ScenePart::underPieceBust = true): body
-// triangles weighted to the bust/bnip bones or without meaningful arm/leg weight. A piece wholly in that region
-// is marked in place. Pieces whose coveredBy holds a sentinel id ("always", "kokan", "") are left alone. Called
-// after the mask / suppression passes; EffectiveHiddenParts keeps these pieces behind a worn garment even with
-// the Nude body box ticked (no areola/torso/bra poke-through) while every other under piece (arms, shoulders,
-// inner sleeves, limbs...) follows the Nude body switch as before.
-void SplitBustUnderPieces(Scene& scene);
+// Splits the areola/nipple region of body-skin under pieces into its own part (id + ".areola",
+// ScenePart::underPieceAreola = true): only triangles whose TEXCOORD1 (the body mesh's nipple placement map)
+// samples a non-transparent texel of the body material's _overtex1 overlay, at the _nipsize/_nip transform the
+// game shader uses. Non-body pieces and all other body skin (bust, torso, armpit, shoulders, inner sleeves,
+// limbs...) stay in their original under piece and follow the Nude body switch as before. A piece wholly in the
+// areola region is marked in place. Pieces whose coveredBy holds a sentinel id ("always", "kokan", "") are left
+// alone. Called after the mask / suppression passes; EffectiveHiddenParts keeps these pieces behind a worn garment
+// even with the Nude body box ticked (no areola/nipple poke-through) while every other under piece follows the
+// Nude body switch as before.
+void SplitAreolaUnderPieces(Scene& scene);
 
 } // namespace cardbridge::assemble

@@ -3773,78 +3773,90 @@ void unitTests() {
         eff = exporter::EffectiveHiddenParts(sc, hidden);
         CHECK(eff[pTop] == 1);   // no body, no skin pieces
     });
-    test("nude body: bust under pieces stay behind a worn top while the rest of the under skin shows with the box", [] {
+    test("nude body: areola under pieces stay behind a worn top while the rest of the under skin shows with the box", [] {
         using namespace assemble;
         Scene sc;
         auto add = [&](const std::string& id, bool visible = true) { ScenePart p; p.id = id; p.visibleInPreview = visible; sc.parts.push_back(p); return sc.parts.size() - 1; };
         size_t body = add("body"), top = add("top"), braPart = add("bra"); (void)braPart;
         size_t arm = add("body.under.top", false);
         sc.parts[arm].underPiece = true; sc.parts[arm].underOf = "body"; sc.parts[arm].coveredBy = {"top"};
-        size_t bust = add("body.under.top.bust", false);
-        sc.parts[bust].underPiece = true; sc.parts[bust].underPieceBust = true; sc.parts[bust].underOf = "body"; sc.parts[bust].coveredBy = {"top"};
-        size_t bra = add("bra.under.top", false);
-        sc.parts[bra].underPiece = true; sc.parts[bra].underPieceBust = true; sc.parts[bra].underOf = "bra"; sc.parts[bra].coveredBy = {"top"};
+        size_t areola = add("body.under.top.areola", false);
+        sc.parts[areola].underPiece = true; sc.parts[areola].underPieceAreola = true; sc.parts[areola].underOf = "body"; sc.parts[areola].coveredBy = {"top"};
+        size_t bra = add("bra.under.top", false);   // an inner garment under the top is not an areola piece: Nude body shows it
+        sc.parts[bra].underPiece = true; sc.parts[bra].underOf = "bra"; sc.parts[bra].coveredBy = {"top"};
         size_t nude = add("nude");
         sc.parts[nude].nudeSwitch = true;
         std::vector<char> hidden(sc.parts.size(), 0);
         hidden[nude] = 1;   // box unticked: all under pieces stay behind the worn garments
         auto eff = exporter::EffectiveHiddenParts(sc, hidden);
-        CHECK(eff[arm] == 1 && eff[bust] == 1 && eff[bra] == 1);
-        hidden[nude] = 0;   // box ticked: arm/shoulder/other under skin shows, bust stays behind the top
+        CHECK(eff[arm] == 1 && eff[areola] == 1 && eff[bra] == 1);
+        hidden[nude] = 0;   // box ticked: arm/shoulder/other under skin and the bra show, the areola region stays behind the top
         eff = exporter::EffectiveHiddenParts(sc, hidden);
-        CHECK(eff[arm] == 2 && eff[bust] == 1 && eff[bra] == 1);
+        CHECK(eff[arm] == 2 && eff[areola] == 1 && eff[bra] == 2);
         CHECK(eff[top] == 0 && eff[body] == 0);
-        // Export starts the same way: the non-bust under piece is visible, the bust pieces hidden.
+        // Export starts the same way: the non-areola under pieces are visible, the areola piece hidden.
         exporter::ApplyPartStateForExport(sc, hidden);
-        CHECK(!sc.parts[arm].startHidden && sc.parts[bust].startHidden && sc.parts[bra].startHidden);
-        // Taking the top off reveals the bust pieces too (full body/clothes state).
+        CHECK(!sc.parts[arm].startHidden && sc.parts[areola].startHidden && !sc.parts[bra].startHidden);
+        // Taking the top off reveals the areola pieces too (full body/clothes state).
         hidden[top] = 1;
         eff = exporter::EffectiveHiddenParts(sc, hidden);
-        CHECK(eff[arm] == 2 && eff[bust] == 2 && eff[bra] == 2);
+        CHECK(eff[arm] == 2 && eff[areola] == 2);
         // Hiding the body (parent) hides its under pieces even with the box ticked.
         hidden[top] = 0; hidden[body] = 1;
         eff = exporter::EffectiveHiddenParts(sc, hidden);
-        CHECK(eff[arm] == 1 && eff[bust] == 1 && eff[bra] == 1);
+        CHECK(eff[arm] == 1 && eff[areola] == 1);
     });
-    test("bust under pieces: SplitBustUnderPieces splits bust/torso-weighted triangles from arm/other triangles", [] {
+    test("areola under pieces: SplitAreolaUnderPieces splits only triangles the body _overtex1 overlay paints", [] {
         using namespace assemble;
-        Scene sc;
-        const int armBone = static_cast<int>(sc.bones.size()); sc.bones.push_back({"cf_s_arm01_L", -1, {0, 1, 0}, "rig"});
-        const int bustBone = static_cast<int>(sc.bones.size()); sc.bones.push_back({"cf_s_bust01_L", -1, {0, 1.2f, 0}, "rig"});
-        auto vtx = [](float x, float y, float z, int bone) {
+        // A 32x32 nipple-overlay texture: opaque disc around the centre, transparent elsewhere.
+        SceneTexture nipTex;
+        nipTex.width = 32; nipTex.height = 32; nipTex.clamp = true;
+        nipTex.rgba.assign(32u * 32u * 4u, 0);
+        for (int y = 0; y < 32; ++y) for (int x = 0; x < 32; ++x) {
+            const float dx = static_cast<float>(x) + 0.5f - 16.0f, dy = static_cast<float>(y) + 0.5f - 16.0f;
+            if (dx * dx + dy * dy <= 11.2f * 11.2f) nipTex.rgba[(static_cast<size_t>(y) * 32u + static_cast<size_t>(x)) * 4u + 3u] = 255;
+        }
+        auto vtx = [](float x, float y, float z, float u1, float v1) {
             SceneVertex v; v.pos = {x, y, z}; v.normal = {0, 0, 1};
-            v.bone[0] = bone; v.weight[0] = 1.0f;
+            v.uv = {0.5f, 0.5f}; v.uv1 = {u1, v1}; v.uv2 = v.uv; v.uv3 = v.uv;
             return v;
         };
-        { SceneMesh m; m.vertices = {vtx(0, 0, 0, armBone)}; m.submeshes = {{0, {0, 0, 0}}}; sc.meshes.push_back(m); }
-        { ScenePart p; p.id = "body"; p.group = "Body"; p.meshes = {0}; sc.parts.push_back(p); }
-        { SceneMesh m; m.vertices = {vtx(0, 0, 0, armBone)}; m.submeshes = {{0, {0, 0, 0}}}; sc.meshes.push_back(m); }
-        { ScenePart p; p.id = "top"; p.group = "Outfit"; p.meshes = {1}; sc.parts.push_back(p); }
-        // Under piece: one arm-weighted triangle (x 0..0.5) and one bust-weighted triangle (x 1..1.5).
+        Scene sc;
+        sc.textures.push_back(nipTex);
+        SceneMaterial bodyMat;
+        bodyMat.name = "cf_m_body"; bodyMat.shader = "Shader Forge/main_skin";
+        bodyMat.texProps.push_back({"_overtex1", 0, Vec4{1, 1, 0, 0}});
+        bodyMat.props = {{"_nipsize", Vec4{1.0f, 0, 0, 0}}, {"_nip", Vec4{1.0f, 0, 0, 0}}};
+        sc.materials.push_back(bodyMat);
+        { ScenePart p; p.id = "body"; p.group = "Body"; sc.parts.push_back(p); }
+        { ScenePart p; p.id = "top"; p.group = "Outfit"; sc.parts.push_back(p); }
+        // Under piece: A centred on the areola (uv1 0.5,0.5), B far from it (uv1 0,0), C inside the shrunk
+        // _nipsize=1.0 overlay (uv1 0.9,0.5 -> sampled at 0.74,0.5, inside the disc while the raw uv1 is outside).
         {
             SceneMesh m;
-            m.vertices = {vtx(0.0f, 0, 0, armBone), vtx(0.5f, 0, 0, armBone), vtx(0.0f, 0.5f, 0, armBone),
-                          vtx(1.0f, 0, 0, bustBone), vtx(1.5f, 0, 0, bustBone), vtx(1.0f, 0.5f, 0, bustBone)};
-            m.submeshes = {{0, {0, 1, 2, 3, 4, 5}}};
+            m.vertices = {vtx(0.0f, 0, 0, 0.5f, 0.5f), vtx(0.4f, 0, 0, 0.5f, 0.5f), vtx(0.0f, 0.4f, 0, 0.5f, 0.5f),
+                          vtx(1.0f, 0, 0, 0.0f, 0.0f), vtx(1.4f, 0, 0, 0.0f, 0.0f), vtx(1.0f, 0.4f, 0, 0.0f, 0.0f),
+                          vtx(2.0f, 0, 0, 0.9f, 0.5f), vtx(2.4f, 0, 0, 0.9f, 0.5f), vtx(2.0f, 0.4f, 0, 0.9f, 0.5f)};
+            m.submeshes = {{0, {0, 1, 2, 3, 4, 5, 6, 7, 8}}};
             sc.meshes.push_back(m);
         }
         {
-            ScenePart p; p.id = "body.under.top"; p.group = "Body"; p.meshes = {2};
+            ScenePart p; p.id = "body.under.top"; p.group = "Body"; p.meshes = {0};
             p.visibleInPreview = false; p.underPiece = true; p.underOf = "body"; p.coveredBy = {"top"};
             sc.parts.push_back(p);
         }
         const size_t partsBefore = sc.parts.size();
-        SplitBustUnderPieces(sc);
+        SplitAreolaUnderPieces(sc);
         CHECK(sc.parts.size() == partsBefore + 1);
-        CHECK(sc.parts[2].id == "body.under.top" && !sc.parts[2].underPieceBust && sc.parts[2].underPiece);
-        CHECK(sc.parts[3].id == "body.under.top.bust" && sc.parts[3].underPieceBust && sc.parts[3].underPiece);
+        CHECK(sc.parts[2].id == "body.under.top" && !sc.parts[2].underPieceAreola && sc.parts[2].underPiece);
+        CHECK(sc.parts[3].id == "body.under.top.areola" && sc.parts[3].underPieceAreola && sc.parts[3].underPiece);
         CHECK(sc.parts[3].underOf == "body" && sc.parts[3].coveredBy == std::vector<std::string>{"top"});
         CHECK(sc.parts[2].meshes.size() == 1 && sc.parts[3].meshes.size() == 1);
         const auto& keep = sc.meshes[static_cast<size_t>(sc.parts[2].meshes[0])];
         const auto& moved = sc.meshes[static_cast<size_t>(sc.parts[3].meshes[0])];
-        CHECK(keep.submeshes[0].indices.size() == 3 && moved.submeshes[0].indices.size() == 3 && moved.vertices.size() == 3);
-        for (const auto& v : moved.vertices) CHECK(v.pos.x >= 0.99f);   // the bust-weighted triangle moved
-        // EffectiveHiddenParts: Nude body shows the arm piece, keeps the bust piece behind the worn top.
+        CHECK(keep.submeshes[0].indices.size() == 3 && moved.submeshes[0].indices.size() == 6 && moved.vertices.size() == 6);
+        for (const auto& v : moved.vertices) CHECK(v.pos.x >= 1.99f || v.pos.x < 0.5f);   // A and C moved; B stayed
+        // EffectiveHiddenParts: Nude body shows the kept skin, keeps the areola piece behind the worn top.
         const size_t nude = sc.parts.size();
         { ScenePart p; p.id = "nude"; p.nudeSwitch = true; p.visibleInPreview = true; sc.parts.push_back(p); }
         std::vector<char> hidden(sc.parts.size(), 0);
@@ -3853,25 +3865,36 @@ void unitTests() {
         hidden[nude] = 1;
         eff = exporter::EffectiveHiddenParts(sc, hidden);
         CHECK(eff[2] == 1 && eff[3] == 1);
-        // A piece wholly in the bust/torso region is marked in place, no extra part: here a body under piece
-        // weighted only to a spine bone (no bust or limb weight) still counts as the covered torso surface.
+        // A piece wholly in the areola region is marked in place, no extra part.
         Scene sc2;
-        const int b0 = static_cast<int>(sc2.bones.size()); sc2.bones.push_back({"cf_s_spine02", -1, {0, 1, 0}, "rig"});
-        {
-            SceneMesh m; m.vertices = {vtx(1.0f, 0, 0, b0), vtx(1.5f, 0, 0, b0), vtx(1.0f, 0.5f, 0, b0)};
-            m.submeshes = {{0, {0, 1, 2}}}; sc2.meshes.push_back(m);
-        }
+        sc2.textures.push_back(nipTex); sc2.materials.push_back(bodyMat);
         { ScenePart p; p.id = "body"; p.group = "Body"; sc2.parts.push_back(p); }
         { ScenePart p; p.id = "top"; p.group = "Outfit"; sc2.parts.push_back(p); }
+        {
+            SceneMesh m; m.vertices = {vtx(0.0f, 0, 0, 0.5f, 0.5f), vtx(0.4f, 0, 0, 0.5f, 0.5f), vtx(0.0f, 0.4f, 0, 0.5f, 0.5f)};
+            m.submeshes = {{0, {0, 1, 2}}}; sc2.meshes.push_back(m);
+        }
         { ScenePart p; p.id = "body.under.top"; p.group = "Body"; p.meshes = {0}; p.visibleInPreview = false; p.underPiece = true; p.underOf = "body"; p.coveredBy = {"top"}; sc2.parts.push_back(p); }
-        SplitBustUnderPieces(sc2);
-        CHECK(sc2.parts.size() == 3 && sc2.parts[2].underPieceBust && sc2.parts[2].meshes.size() == 1);
+        SplitAreolaUnderPieces(sc2);
+        CHECK(sc2.parts.size() == 3 && sc2.parts[2].underPieceAreola && sc2.parts[2].meshes.size() == 1);
+        // A non-body material (an inner bra) is never an areola piece, even with the same UVs.
+        Scene scBra = sc2;
+        scBra.parts[2].underPieceAreola = false;
+        scBra.materials[0].name = "cf_m_bra";   // no longer the body skin sheet
+        SplitAreolaUnderPieces(scBra);
+        CHECK(scBra.parts.size() == 3 && !scBra.parts[2].underPieceAreola);
+        // No _overtex1 overlay bound: nothing splits.
+        Scene scNoTex = sc2;
+        scNoTex.parts[2].underPieceAreola = false;
+        scNoTex.materials[0].texProps.clear();
+        SplitAreolaUnderPieces(scNoTex);
+        CHECK(scNoTex.parts.size() == 3 && !scNoTex.parts[2].underPieceAreola);
         // A sentinel-covered piece ("always") is left alone.
         Scene sc3 = sc2;
-        sc3.parts[2].underPieceBust = false;
+        sc3.parts[2].underPieceAreola = false;
         sc3.parts[2].coveredBy = {"always"};
-        SplitBustUnderPieces(sc3);
-        CHECK(!sc3.parts[2].underPieceBust);
+        SplitAreolaUnderPieces(sc3);
+        CHECK(!sc3.parts[2].underPieceAreola);
     });
     test("hidden item: not in the export at all, its own bones pruned, preview 1:1 with the viewer", [] {
         using namespace assemble;

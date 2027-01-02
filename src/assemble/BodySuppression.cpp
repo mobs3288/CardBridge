@@ -150,38 +150,106 @@ std::vector<char> CutoutMaterials(const Scene& scene) {
 
 } // namespace
 
-void SplitBustUnderPieces(Scene& scene) {
-    // Bust/torso under pieces (the body's breast/nipple and under-bust torso skin, the bra cups hidden under a
-    // top, and any inner garment's bust region) are the one region that pokes through a worn garment when shown
-    // with the Nude body box. Split them off into their own under-piece part (underPieceBust) so
-    // EffectiveHiddenParts keeps only that region behind its garment while every other under piece (arms,
-    // shoulders, inner sleeves, limbs...) comes back as before.
+namespace {
+
+// The body shader's main_skin overlays _overtex1 on TEXCOORD1 (the body mesh's nipple placement map). This is
+// the coordinate transform of its forward pixel program: a radial warp around (0.5, 0.5) that fades in by
+// distance 0.12 (the _nipsize scale), then the _nip blend, then the material's _overtex1_ST.
+struct AreolaOverlay {
+    const SceneTexture* tex = nullptr;
+    float nipSize = 1.0f;
+    float nip = 1.0f;
+    Vec4 st{1, 1, 0, 0};
+
+    bool valid() const {
+        return tex && tex->width > 0 && tex->height > 0 &&
+               tex->rgba.size() >= static_cast<size_t>(tex->width) * static_cast<size_t>(tex->height) * 4;
+    }
+};
+
+void AreolaUv(const AreolaOverlay& ov, const Vec2& uv1, float& u, float& v) {
+    const float dx = uv1.x - 0.5f, dy = uv1.y - 0.5f;
+    const float d = std::sqrt(dx * dx + dy * dy);
+    const float f = std::clamp(d * (1.0f / 0.06f) - 1.0f, 0.0f, 1.0f);
+    const float a1 = 1.0f - 1.4f * ov.nipSize;   // (2 - 1.4 * _nipsize) - 1
+    const float b = 0.7f * ov.nipSize - 0.5f;
+    float x = uv1.x + f * (uv1.x * a1 + b);
+    float y = uv1.y + f * (uv1.y * a1 + b);
+    x = uv1.x + ov.nip * (x - uv1.x);
+    y = uv1.y + ov.nip * (y - uv1.y);
+    u = x * ov.st.x + ov.st.z;
+    v = y * ov.st.y + ov.st.w;
+}
+
+int AreolaAlphaAt(const AreolaOverlay& ov, float u, float v) {
+    const SceneTexture& t = *ov.tex;
+    const int W = t.width, H = t.height;
+    if (t.clamp) { u = std::clamp(u, 0.0f, 1.0f); v = std::clamp(v, 0.0f, 1.0f); }
+    else { u -= std::floor(u); v -= std::floor(v); }
+    const int x = std::min(W - 1, std::max(0, static_cast<int>(u * static_cast<float>(W))));
+    const int y = std::min(H - 1, std::max(0, static_cast<int>((1.0f - v) * static_cast<float>(H))));
+    return static_cast<int>(t.rgba[(static_cast<size_t>(y) * static_cast<size_t>(W) + static_cast<size_t>(x)) * 4 + 3]);
+}
+
+int TriangleAreolaAlpha(const AreolaOverlay& ov, const SceneVertex& a, const SceneVertex& b, const SceneVertex& c) {
+    constexpr int kSteps = 4;
+    int best = 0;
+    for (int i = 0; i <= kSteps; ++i) {
+        for (int j = 0; i + j <= kSteps; ++j) {
+            const int k = kSteps - i - j;
+            const float w0 = static_cast<float>(i) / kSteps;
+            const float w1 = static_cast<float>(j) / kSteps;
+            const float w2 = static_cast<float>(k) / kSteps;
+            const Vec2 uv1{a.uv1.x * w0 + b.uv1.x * w1 + c.uv1.x * w2,
+                           a.uv1.y * w0 + b.uv1.y * w1 + c.uv1.y * w2};
+            float u = 0, v = 0;
+            AreolaUv(ov, uv1, u, v);
+            best = std::max(best, AreolaAlphaAt(ov, u, v));
+            if (best == 255) return best;
+        }
+    }
+    return best;
+}
+
+} // namespace
+
+void SplitAreolaUnderPieces(Scene& scene) {
+    // Only the areola/nipple region of a body-skin under piece pokes through a worn top: the triangles painted by
+    // the body material's _overtex1 overlay (TEXCOORD1, the body mesh's nipple placement map). Split just those
+    // off into their own under-piece part (underPieceAreola) so EffectiveHiddenParts keeps that tiny region behind
+    // its garment while every other under-piece triangle - bust, torso, armpit, shoulder, inner garment, limb -
+    // keeps the normal Nude body behaviour.
     bool any = false;
     for (const auto& p : scene.parts) if (p.underPiece) { any = true; break; }
     if (!any) return;
-    auto lowerName = [](const std::string& name) {
-        std::string lower = name;
-        for (char& c : lower) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-        return lower;
-    };
-    std::vector<char> bustBone(scene.bones.size(), 0), limbBone(scene.bones.size(), 0);
-    for (size_t i = 0; i < scene.bones.size(); ++i) {
-        const std::string n = lowerName(scene.bones[i].name);
-        if (n.find("bust") != std::string::npos || n.find("bnip") != std::string::npos) bustBone[i] = 1;
-        for (const char* limb : {"arm", "elbow", "wrist", "hand", "finger", "shoulder", "thigh", "leg", "knee", "ankle", "foot", "toe"})
-            if (n.find(limb) != std::string::npos) { limbBone[i] = 1; break; }
-    }
-    if (scene.bones.empty()) return;
-    auto vertexWeight = [&](const SceneVertex& v, const std::vector<char>& flag) {
-        float w = 0.0f;
-        for (int k = 0; k < 4; ++k) {
-            if (v.weight[k] <= 0.0f) continue;
-            if (v.bone[k] >= 0 && static_cast<size_t>(v.bone[k]) < flag.size() && flag[static_cast<size_t>(v.bone[k])]) w += v.weight[k];
+    constexpr int kAreolaAlpha = 8;   // any non-trivial alpha of the overlay texture counts as painted
+    std::vector<AreolaOverlay> overlays(scene.materials.size());
+    std::vector<char> overlayBuilt(scene.materials.size(), 0);
+    auto overlayFor = [&](int matIndex) -> const AreolaOverlay* {
+        if (matIndex < 0 || static_cast<size_t>(matIndex) >= scene.materials.size()) return nullptr;
+        const size_t mi = static_cast<size_t>(matIndex);
+        if (!overlayBuilt[mi]) {
+            overlayBuilt[mi] = 1;
+            const SceneMaterial& mat = scene.materials[mi];
+            if (IsBodySkinMaterial(mat)) {
+                for (const auto& tb : mat.texProps) {
+                    if (tb.name != "_overtex1") continue;
+                    if (tb.texture >= 0 && static_cast<size_t>(tb.texture) < scene.textures.size()) {
+                        AreolaOverlay ov;
+                        ov.tex = &scene.textures[static_cast<size_t>(tb.texture)];
+                        ov.st = tb.st;
+                        for (const auto& pr : mat.props) {
+                            if (pr.first == "_nipsize") ov.nipSize = pr.second.x;
+                            else if (pr.first == "_nip") ov.nip = pr.second.x;
+                        }
+                        if (ov.valid()) overlays[mi] = ov;
+                    }
+                    break;
+                }
+            }
         }
-        return w;
+        return overlays[mi].valid() ? &overlays[mi] : nullptr;
     };
-    constexpr float kBustWeight = 0.01f;
-    constexpr float kLimbWeight = 0.50f;
     std::map<std::string, size_t> byId;
     for (size_t i = 0; i < scene.parts.size(); ++i) byId[scene.parts[i].id] = i;
     const size_t partCount = scene.parts.size();
@@ -192,43 +260,37 @@ void SplitBustUnderPieces(Scene& scene) {
         bool named = true;
         for (const auto& c : scene.parts[pi].coveredBy) if (c.empty() || byId.find(c) == byId.end()) { named = false; break; }
         if (!named) continue;
-        std::vector<char> bustTri;
+        std::vector<char> areolaTri;
         for (int mi : scene.parts[pi].meshes) {
             if (mi < 0 || static_cast<size_t>(mi) >= scene.meshes.size()) continue;
             const SceneMesh& m = scene.meshes[static_cast<size_t>(mi)];
             for (const auto& sub : m.submeshes) {
+                const AreolaOverlay* ov = overlayFor(sub.material);
                 for (size_t t = 0; t + 2 < sub.indices.size(); t += 3) {
-                    bool bust = false;
-                    float maxLimb = 0.0f;
-                    for (int k = 0; k < 3; ++k) {
-                        const uint32_t vi = sub.indices[t + static_cast<size_t>(k)];
-                        if (vi >= m.vertices.size()) continue;
-                        const SceneVertex& v = m.vertices[vi];
-                        if (vertexWeight(v, bustBone) > kBustWeight) bust = true;
-                        maxLimb = std::max(maxLimb, vertexWeight(v, limbBone));
+                    bool areola = false;
+                    if (ov) {
+                        const uint32_t i0 = sub.indices[t], i1 = sub.indices[t + 1], i2 = sub.indices[t + 2];
+                        if (i0 < m.vertices.size() && i1 < m.vertices.size() && i2 < m.vertices.size())
+                            areola = TriangleAreolaAlpha(*ov, m.vertices[i0], m.vertices[i1], m.vertices[i2]) >= kAreolaAlpha;
                     }
-                    // Body under pieces also keep the front/under-bust torso skin behind a worn top: any torso
-                    // triangle without meaningful arm/leg weight is part of the covered bust/torso surface,
-                    // while arm/shoulder/limb pieces stay visible with Nude body as before.
-                    if (scene.parts[pi].underOf == "body" && maxLimb < kLimbWeight) bust = true;
-                    bustTri.push_back(bust ? 1 : 0);
+                    areolaTri.push_back(areola ? 1 : 0);
                 }
             }
         }
-        size_t nBust = 0;
-        for (char c : bustTri) nBust += c ? 1 : 0;
-        const size_t nTotal = bustTri.size();
-        if (nTotal == 0 || nBust == 0) continue;
-        if (nBust == nTotal) { scene.parts[pi].underPieceBust = true; continue; }
-        ScenePart bustPart = scene.parts[pi];   // copy metadata before parts grows
-        bustPart.id = scene.parts[pi].id + ".bust";
-        bustPart.label = scene.parts[pi].label + " bust";
-        bustPart.detail = scene.parts[pi].detail + "; bust/torso region kept behind worn tops";
-        bustPart.underPieceBust = true;
-        bustPart.startHidden = true;
-        bustPart.visibleInPreview = false;
-        bustPart.meshes.clear();
-        const int bustPartIndex = static_cast<int>(scene.parts.size());
+        size_t nAreola = 0;
+        for (char c : areolaTri) nAreola += c ? 1 : 0;
+        const size_t nTotal = areolaTri.size();
+        if (nTotal == 0 || nAreola == 0) continue;
+        if (nAreola == nTotal) { scene.parts[pi].underPieceAreola = true; continue; }
+        ScenePart areolaPart = scene.parts[pi];   // copy metadata before parts grows
+        areolaPart.id = scene.parts[pi].id + ".areola";
+        areolaPart.label = scene.parts[pi].label + " areola";
+        areolaPart.detail = scene.parts[pi].detail + "; areola/nipple region kept behind worn tops";
+        areolaPart.underPieceAreola = true;
+        areolaPart.startHidden = true;
+        areolaPart.visibleInPreview = false;
+        areolaPart.meshes.clear();
+        const int areolaPartIndex = static_cast<int>(scene.parts.size());
         const std::vector<int> meshList = scene.parts[pi].meshes;
         std::vector<int> keptMeshes;
         size_t triAt = 0;
@@ -236,8 +298,8 @@ void SplitBustUnderPieces(Scene& scene) {
             if (mi < 0 || static_cast<size_t>(mi) >= scene.meshes.size()) continue;
             SceneMesh& m = scene.meshes[static_cast<size_t>(mi)];
             SceneMesh nm;
-            nm.name = m.name + ".bust";
-            nm.part = bustPartIndex;
+            nm.name = m.name + ".areola";
+            nm.part = areolaPartIndex;
             nm.reshapable = m.reshapable;
             std::map<uint32_t, uint32_t> remap;
             std::vector<SceneSubmesh> keptSubs;
@@ -247,11 +309,11 @@ void SplitBustUnderPieces(Scene& scene) {
                 SceneSubmesh moveSub = sub;
                 moveSub.indices.clear();
                 for (size_t t = 0; t + 2 < sub.indices.size(); t += 3) {
-                    const bool isBust = triAt < bustTri.size() && bustTri[triAt] == 1;
+                    const bool isAreola = triAt < areolaTri.size() && areolaTri[triAt] == 1;
                     ++triAt;
                     for (int k = 0; k < 3; ++k) {
                         const uint32_t oldV = sub.indices[t + static_cast<size_t>(k)];
-                        if (!isBust) { keepSub.indices.push_back(oldV); continue; }
+                        if (!isAreola) { keepSub.indices.push_back(oldV); continue; }
                         if (oldV >= m.vertices.size()) continue;
                         auto it = remap.find(oldV);
                         if (it == remap.end()) {
@@ -269,11 +331,11 @@ void SplitBustUnderPieces(Scene& scene) {
             if (!nm.submeshes.empty() && !nm.vertices.empty()) {
                 const int newMi = static_cast<int>(scene.meshes.size());
                 scene.meshes.push_back(std::move(nm));
-                bustPart.meshes.push_back(newMi);
+                areolaPart.meshes.push_back(newMi);
             }
         }
         scene.parts[pi].meshes = std::move(keptMeshes);
-        scene.parts.push_back(std::move(bustPart));
+        scene.parts.push_back(std::move(areolaPart));
     }
 }
 

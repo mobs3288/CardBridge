@@ -455,10 +455,11 @@ struct ScenePart {
     bool underPiece = false;
     std::string underOf;                    // id of the part the piece was cut from
     std::vector<std::string> coveredBy;     // part ids of the garments over it
-    // The bust/torso region of an under piece (breast/nipple and under-bust body skin, a bra cup or inner garment
-    // under a top): it stays behind a worn garment even with the Nude body box ticked so it cannot poke through the
-    // top, while limb/arm/other pieces keep the normal Nude body behaviour.
-    bool underPieceBust = false;
+    // The areola/nipple region of a body-skin under piece (triangles the body material's _overtex1 overlay paints):
+    // it stays behind a worn garment even with the Nude body box ticked so the areola cannot poke through the top,
+    // while every other under piece (bust/torso, arms, shoulders, inner sleeves, limbs...) keeps the normal Nude
+    // body behaviour.
+    bool underPieceAreola = false;
     bool nudeSwitch = false;                // the "Nude body" checkbox: no geometry, switches every under piece on
     // Export: the part's PMX materials start fully transparent (the viewer sets this from its checkboxes); the PMX morphs bring them back.
     bool startHidden = false;

@@ -5142,9 +5142,9 @@ Scene Assemble(const card::Card& card, resolve::Resolver& resolver, const Assemb
             log("body suppression fallback: " + std::to_string(suppression.coverageTraits) + " triangles hidden by occlusion, " +
                 std::to_string(suppression.kokanTraits) + " by KokanHide (" + std::to_string(suppression.providers) + " provider triangles)");
     }
-    // Bust-region under pieces (breast/nipple skin, bra cups under a top) move to their own part so they stay
-    // behind a worn garment even with Nude body ticked; every other under piece behaves as before.
-    SplitBustUnderPieces(scene);
+    // The areola/nipple region of body-skin under pieces moves to its own part so it stays behind a worn
+    // garment even with Nude body ticked; every other under piece behaves as before.
+    SplitAreolaUnderPieces(scene);
     // The body triangles the clothes cover move onto "body.under.*" copies. The skin shading has to follow them:
     // they hold the chest and the cleavage, and those are exactly the places the shade is for.
     for (const auto& p : scene.parts)

@@ -1219,10 +1219,10 @@ std::vector<char> EffectiveHiddenParts(const assemble::Scene& scene, const std::
         if (!p.underPiece) continue;
         auto parent = byId.find(p.underOf);
         bool show = parent != byId.end() && shown(parent->second);
-        // The Nude body box switches every under piece on, except the bust/torso region (breast/nipple and
-        // under-bust body skin, bra/inner garments at the bust): that stays behind a still-visible garment so it
-        // cannot poke through the top. All other under pieces (arms, shoulders, inner sleeves...) show as before.
-        const bool nudeShows = nude && !p.underPieceBust;
+        // The Nude body box switches every under piece on, except the areola/nipple region of body skin: that
+        // stays behind a still-visible garment so it cannot poke through the top. All other under pieces (bust,
+        // torso, arms, shoulders, inner sleeves...) show as before.
+        const bool nudeShows = nude && !p.underPieceAreola;
         if (show && !nudeShows)
             for (const auto& id : p.coveredBy) {
                 // The assembly's own body pieces use the sentinels "always" / "kokan" (and "" in tests) instead of a part id.
